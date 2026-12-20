@@ -1,0 +1,752 @@
+"""Visualisation tooling for the coil planner experiments.
+
+    python3 experiments/viz.py export    # viz/data.json for the interactive page (viz/index.html)
+    python3 experiments/viz.py figures   # PNG figures in experiments/figures/
+    python3 experiments/viz.py all
+
+`export` gathers the result files in experiments/results/, the wire geometry of
+solved designs, and the milestone tables of PROGRESS.md.  Baseline geometry is
+regenerated (the baselines are seeded) and cached in
+experiments/results/viz_geometry.json.
+"""
+import json
+import os
+import re
+import sys
+import time
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(ROOT, "src"))
+RES = os.path.join(HERE, "results")
+FIG = os.path.join(HERE, "figures")
+VIZ = os.path.join(ROOT, "viz")
+
+METHODS = [
+    ("tau", "Tau-gauge tree, one chart", "n2_reach.json"),
+    ("seg", "Straight-segment tree", "n3_A.json"),
+    ("grad", "Gradient spline optimisation", "n3_B.json"),
+    ("multi", "Tau-gauge tree, chart per target", "n4_multichart.json"),
+    ("clear", "Tau-gauge tree with clearance", "n5_clearance.json"),
+    ("noswitch", "New planner, one chart", "p2_noswitch.json"),
+    ("chain", "New planner, chained charts", "p2_chain.json"),
+]
+BANDS = [(0.05, 0.15), (0.15, 0.30), (0.30, 0.45), (0.45, 0.60)]
+
+
+def load(name):
+    path = os.path.join(RES, name)
+    return json.load(open(path)) if os.path.exists(path) else None
+
+
+def rnd(a, k=4):
+    return np.round(np.asarray(a, float), k).tolist()
+
+
+def tau_points(rec, n=140):
+    from coilflat import planner as pl
+    br = pl.TauBranch(rec["taus"], rec["P"], rec["dP"])
+    return br.wire(br.sample_taus(max(n // (len(br.taus) - 1), 2)), order=0)[:, :, 0]
+
+
+def resample(pts, n=120):
+    pts = np.asarray(pts, float)
+    if len(pts) <= n:
+        return pts
+    s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))])
+    u = np.linspace(0, s[-1], n)
+    return np.stack([np.interp(u, s, pts[:, c]) for c in range(3)], axis=1)
+
+
+def baseline_geometry(idxs_B, procs=4):
+    """Polyline points of the baseline designs.  A for every target, B for a subset."""
+    cache = os.path.join(RES, "viz_geometry.json")
+    geo = json.load(open(cache)) if os.path.exists(cache) else {"seg": {}, "grad": {}}
+    import n3_baselines as n3
+    from multiprocessing import Pool
+    n2 = load("n2_reach.json")
+    budget = n2["budget"]
+    todo_A = [(r["idx"], r["target"], budget, True) for r in n2["records"] if str(r["idx"]) not in geo["seg"]]
+    todo_B = [(r["idx"], r["target"], budget, True) for r in n2["records"]
+              if r["idx"] in idxs_B and str(r["idx"]) not in geo["grad"]]
+    if todo_A or todo_B:
+        with Pool(procs) as pool:
+            for key, fn, todo in (("seg", n3.run_A, todo_A), ("grad", n3.run_B, todo_B)):
+                for rec in pool.map(fn, todo, chunksize=1):
+                    geo[key][str(rec["idx"])] = dict(
+                        solved=rec["solved"], points=rnd(resample(rec["points"])) if rec["solved"] else None,
+                        length=rec.get("length"), max_curvature=rec.get("max_curvature"),
+                        R_min=rec.get("R_min"), seconds=rec["seconds"], error=rec.get("error"))
+        json.dump(geo, open(cache, "w"))
+    return geo
+
+
+def copper_rows():
+    """N6: final lengths on the arc problems, by method."""
+    d, b = load("n6_copper.json"), load("n6_baselines.json")
+    if not d:
+        return None
+    rows = []
+    for ang in (0.2, 0.4):
+        recs = [r for r in d["records"] if r["kind"] == "arc" and abs(r["arc_length"] - 2 * ang) < 1e-9]
+        for floor, coast in ((0.5, False), (0.5, True), (1.6, False), (1.6, True)):
+            g = [r for r in recs if r["floor"] == floor and r["coast"] == coast]
+            if not g:
+                continue
+            L = [min((h["length"] for h in r["history"] if h["solved"]), default=None) for r in g]
+            first = [next((h["length"] for h in r["history"] if h["solved"]), None) for r in g]
+            rounds = [sum(1 for h in r["history"] if h["solved"]) for r in g]
+            rows.append(dict(angle=ang, arc_length=2 * ang,
+                             method=f"Tau-gauge tree, shrinking bound, floor {floor}" + (", coasting controls" if coast else ""),
+                             lengths=L, first=first, rounds=rounds))
+        for r in (b or []):
+            if abs(r["angle"] - ang) < 1e-9:
+                rows.append(dict(angle=ang, arc_length=r["arc_length"], method=r["method"] + ", floor 0.5",
+                                 lengths=r["lengths"], first=r["lengths"], rounds=[1] * len(r["lengths"])))
+    return rows
+
+
+def junction_summary():
+    """P0: junction primitive outcomes (per-end rows dropped to keep the file small)."""
+    d = load("p0_junction.json")
+    if not d:
+        return None
+    R = np.array([r["R"] for r in d["per_end"]])
+    bands = []
+    for lo, hi in ((0.0, 0.8), (0.8, 1.2), (1.2, 9.0)):
+        m = (R >= lo) & (R < hi)
+        row = dict(lo=lo, hi=hi, n=int(m.sum()))
+        for k in ("scored", "random", "same"):
+            g = [r[k] for r, mm in zip(d["per_end"], m) if mm and k in r]
+            row[k] = dict(walk=float(np.mean([x[1] for x in g])) if g else None,
+                          turn=float(np.mean([x[2] for x in g])) if g else None)
+        bands.append(row)
+    return dict(n=d["n"], choose_ms=d["choose_ms"], methods=d["methods"], bands=bands,
+                matched_ok=d["matched_ok"], kstep_matched_median=d["kstep_matched_median"],
+                examples=d["examples"][:4])
+
+
+def chain_designs():
+    """P1: chained designs on the Phase 1 failure case, by seed, with and without switching."""
+    d = load("p1_chain.json")
+    if not d:
+        return None
+    out = dict(summary={k: dict(solved=sum(r["solved"] for r in v), total=len(v)) for k, v in d.items()}, designs=[])
+    for name, recs in d.items():
+        for r in recs:
+            if not r["solved"]:
+                continue
+            out["designs"].append(dict(
+                label=f"{name}, seed {r['seed']}", variant=name, target=r["target"], seconds=round(r["seconds"], 1),
+                length=round(r["length"], 3), kmax=round(r["max_curvature"], 2), rmin=round(r["R_min"], 3),
+                rmax=round(r["R_max"], 3), err=float("%.1e" % r["error_extrap"]), n_pieces=r["n_pieces"],
+                pieces=[dict(axis=rnd(g["axis"]), points=g["points"]) for g in r["geometry"]]))
+    d2 = load("p2_chain.json")
+    if d2:
+        multi = [r for r in d2["records"] if r["solved"] and r["n_pieces"] > 1]
+        multi.sort(key=lambda r: -r["target"][1])          # most opposed to the loop first
+        for r in multi[:16]:
+            out["designs"].append(dict(
+                label=f"target {r['idx']} ({r['target'][0]:.2f}, {r['target'][1]:.2f}, {r['target'][2]:.2f})", variant="reach",
+                target=r["target"], seconds=round(r["seconds"], 1), length=round(r["length"], 3),
+                kmax=round(r["max_curvature"], 2), rmin=round(r["R_min"], 3), rmax=round(r["R_max"], 3),
+                err=float("%.1e" % r["error_extrap"]), n_pieces=r["n_pieces"],
+                pieces=[dict(axis=rnd(g["axis"]), points=g["points"]) for g in r["geometry"]]))
+    return out
+
+
+def closed_search():
+    """P6: closed coils found by search and closed by multiple shooting."""
+    d = load("p6_closed.json")
+    if not d:
+        return None
+    R = d["records"]
+    s = [r for r in R if r["solved"]]
+    med = lambda k: round(float(np.median([r[k] for r in s])), 3) if s else None
+    out = dict(solved=len(s), total=len(R), budget=d["budget"], median_seconds=med("seconds"), median_pieces=med("n_pieces"),
+               median_kmax=med("max_curvature"), min_self_distance=round(min(r["min_self_distance"] for r in s), 3) if s else None,
+               median_length_ratio=round(float(np.median([r["length"] / r["circle_length"] for r in s])), 2) if s else None,
+               max_length_ratio=round(float(max(r["length"] / r["circle_length"] for r in s)), 2) if s else None,
+               worst_error=float("%.1e" % max(r["error_extrap"] for r in s)) if s else None,
+               worst_gap=float("%.1e" % max(r["closure_gap"] for r in s)) if s else None, designs=[])
+    for r in s[:14]:
+        out["designs"].append(dict(
+            label=f"task {r['idx']}", target=rnd(r["target"]), start=rnd(r["start"][0]), radius=round(r["radius"], 3),
+            seconds=round(r["seconds"], 1), length=round(r["length"], 3), circle=round(r["circle_length"], 3),
+            kmax=round(r["max_curvature"], 2), rmin=round(r["R_min"], 3), rmax=round(r["R_max"], 3),
+            err=float("%.1e" % r["error_extrap"]), gap=float("%.1e" % r["closure_gap"]), n_pieces=r["n_pieces"],
+            start_gaps=[round(v, 3) for v in r["start_gaps"]],
+            before=[rnd(g["points"]) for g in r["start_geometry"]],
+            pieces=[dict(axis=rnd(g["axis"]), points=g["points"]) for g in r["geometry"]]))
+    return out
+
+
+def length_results():
+    """P7: shortening of closed coils, open chained designs and the arc problems."""
+    d = load("p7_length.json")
+    if not d:
+        return None
+    out = dict(shorten_seconds=d.get("shorten_seconds"))
+    med = lambda v: round(float(np.median(v)), 3) if len(v) else None
+    C = [r for r in d.get("closed", []) if r.get("shortened")]
+    if C:
+        out["closed"] = dict(
+            planned=sum(r["solved"] for r in d["closed"]), total=len(d["closed"]), shortened=len(C),
+            ratio_before=med([r["before"]["length"] / r["circle_length"] for r in C]),
+            ratio_after=med([r["after"]["length"] / r["circle_length"] for r in C]),
+            bound_ratio_after=med([r["after"]["length"] / r["length_bound"] for r in C]),
+            worst_error=float("%.1e" % max(r["after"]["error_extrap"] for r in C)),
+            worst_gap=float("%.1e" % max(r["after"]["closure_gap"] for r in C)),
+            max_kmax=round(max(r["after"]["max_curvature"] for r in C), 2),
+            rows=[dict(idx=r["idx"], before=round(r["before"]["length"], 3), after=round(r["after"]["length"], 3),
+                       circle=round(r["circle_length"], 3)) for r in C])
+        out["designs"] = [dict(
+            label=f"closed coil, task {r['idx']}", kind="closed", target=rnd(r["target"]), start=rnd(r["start"][0]),
+            radius=round(r["radius"], 3), before_length=round(r["before"]["length"], 3), length=round(r["after"]["length"], 3),
+            reference=round(r["circle_length"], 3), kmax=round(r["after"]["max_curvature"], 2),
+            rmin=round(r["after"]["R_min"], 3), rmax=round(max(r["after"]["R_max"], r["before"]["R_max"]), 3),
+            err=float("%.1e" % r["after"]["error_extrap"]), n_pieces=r["n_pieces"],
+            before=[rnd(g["points"]) for g in r["geometry_before"]],
+            pieces=[dict(axis=rnd(g["axis"]), points=g["points"]) for g in r["geometry"]]) for r in C[:10]]
+    O = [r for r in d.get("open", []) if r.get("shortened")]
+    if O:
+        grad = {r["idx"]: r for r in (load("p3_gradient.json") or {}).get("records", []) if r["solved"]}
+        both = [r for r in O if r["idx"] in grad]
+        out["open"] = dict(
+            planned=sum(r["solved"] for r in d["open"]), total=len(d["open"]), shortened=len(O),
+            still_fair=sum(bool(r["after"]["fair"]) for r in O),
+            before=med([r["before"]["length"] for r in O]), after=med([r["after"]["length"] for r in O]),
+            gain=med([1 - r["after"]["length"] / r["before"]["length"] for r in O]),
+            bound_ratio_before=med([r["before"]["length"] / r["length_bound"] for r in O]),
+            bound_ratio_after=med([r["after"]["length"] / r["length_bound"] for r in O]),
+            common=len(both), common_before=med([r["before"]["length"] for r in both]),
+            common_after=med([r["after"]["length"] for r in both]), common_gradient=med([grad[r["idx"]]["length"] for r in both]),
+            shorter_than_gradient=sum(r["after"]["length"] < grad[r["idx"]]["length"] for r in both),
+            worst_error=float("%.1e" % max(r["after"]["error_extrap"] for r in O)),
+            rows=[dict(idx=r["idx"], before=round(r["before"]["length"], 3), after=round(r["after"]["length"], 3),
+                       bound=round(r["length_bound"], 4), gradient=round(grad[r["idx"]]["length"], 3) if r["idx"] in grad else None)
+                  for r in O])
+        O2 = sorted(O, key=lambda r: r["after"]["length"] / r["before"]["length"])
+        out.setdefault("designs", [])
+        out["designs"] += [dict(
+            label=f"open design, target {r['idx']}", kind="open", target=rnd(r["target"]),
+            before_length=round(r["before"]["length"], 3), length=round(r["after"]["length"], 3),
+            reference=round(grad[r["idx"]]["length"], 3) if r["idx"] in grad else None, kmax=round(r["after"]["max_curvature"], 2),
+            rmin=round(r["after"]["R_min"], 3), rmax=round(max(r["after"]["R_max"], 2.2), 3),
+            err=float("%.1e" % r["after"]["error_extrap"]), n_pieces=r["n_pieces"],
+            before=[rnd(g["points"]) for g in r["geometry_before"]],
+            pieces=[dict(axis=rnd(g["axis"]), points=g["points"]) for g in r["geometry"]]) for r in O2[:10]]
+    A = d.get("arcs", [])
+    if A:
+        base = load("n6_baselines.json") or []
+        n6 = (load("n6_copper.json") or {}).get("records", [])
+        rows = []
+        for ang in (0.2, 0.4):
+            for floor in (1.6, 0.5):
+                g = [r for r in A if r["angle"] == ang and r["floor"] == floor]
+                s = [r for r in g if r.get("shortened")]
+                old = [r["length"] for r in n6 if r["kind"] == "arc" and r["name"].endswith(str(ang)) and r["floor"] == floor and r.get("length")]
+                rows.append(dict(angle=ang, floor=floor, arc=round(g[0]["arc_length"], 3), bound=round(g[0]["length_bound"], 3),
+                                 solved=len(s), total=len(g), before=[round(r["before"]["length"], 3) for r in s],
+                                 after=[round(r["after"]["length"], 3) for r in s], phase2=[round(v, 3) for v in old],
+                                 segments=next(([round(v, 3) for v in b["lengths"] if v] for b in base if b["angle"] == ang and b["method"].startswith("Straight")), []),
+                                 gradient=next(([round(v, 3) for v in b["lengths"] if v] for b in base if b["angle"] == ang and b["method"].startswith("Gradient")), [])))
+        out["arcs"] = rows
+    return out
+
+
+def fair_rows():
+    """P3: each method without and with the common requirements."""
+    rows = []
+    for name, before, after in (("Chained planner", "p2_chain.json", "p3_chain.json"),
+                                ("Chained planner, clearance in the tree", "p2_chain.json", "p4_clearance.json"),
+                                ("Straight-segment tree", "n3_A.json", "p3_segments.json"),
+                                ("Gradient spline optimisation", "n3_B.json", "p3_gradient.json")):
+        b, a = load(before), load(after)
+        if not (a and b):
+            continue
+        sa = [r for r in a["records"] if r["solved"]]
+        why = {}
+        for r in a["records"]:
+            for k, v in r["reasons"].items():
+                if k != "ok":
+                    why[k] = why.get(k, 0) + v
+        rows.append(dict(method=name, total=len(a["records"]), before=sum(r["solved"] for r in b["records"]), after=len(sa),
+                         seconds=round(float(np.median([r["seconds"] for r in sa])), 1) if sa else None,
+                         length=round(float(np.median([r["length"] for r in sa])), 2) if sa else None,
+                         rejected=why))
+    p5, base = load("p5_lead.json"), load("p2_chain.json")
+    if p5 and base:
+        for key, label in (("precheck", "Chained planner, lead checked before finishing"),
+                           ("outward", "Chained planner, lead checked and wire ending outward")):
+            recs = p5[key]
+            sa = [r for r in recs if r["solved"]]
+            why = {}
+            for r in recs:
+                for k, v in r["reasons"].items():
+                    if k != "ok":
+                        why[k] = why.get(k, 0) + v
+            rows.insert(2 + (key == "outward"), dict(
+                method=label, total=len(recs), before=sum(r["solved"] for r in base["records"]), after=len(sa),
+                seconds=round(float(np.median([r["seconds"] for r in sa])), 1) if sa else None,
+                length=round(float(np.median([r["length"] for r in sa])), 2) if sa else None, rejected=why))
+    return rows
+
+
+def milestones():
+    out = []
+    for line in open(os.path.join(ROOT, "PROGRESS.md")):
+        m = re.match(r"\|\s*([MNP]\d)\s*\|\s*(.*?)\s*\|\s*(.*?)\s*\|\s*$", line)
+        if m:
+            out.append(dict(id=m.group(1), topic=m.group(2), status=m.group(3)))
+    return out
+
+
+def gather():
+    import m6_gluing as m6
+    data = {k: load(f) for k, _, f in METHODS}
+    n2 = data["tau"]["records"]
+    by = {k: ({r["idx"]: r for r in d["records"]} if d else {}) for k, d in data.items()}
+    solved_tau = [r["idx"] for r in n2 if r["solved"]]
+    unsolved = [r["idx"] for r in n2 if not r["solved"]]
+    idxs_B = set(solved_tau[:24] + unsolved[:16])
+    geo = baseline_geometry(idxs_B)
+    targets = []
+    for r in n2:
+        i = r["idx"]
+        res, g = {}, {}
+        for k, _, _ in METHODS:
+            q = by[k].get(i)
+            if q is None:
+                continue
+            e = dict(solved=bool(q["solved"]), seconds=round(q.get("seconds", float("nan")), 3))
+            if q["solved"]:
+                err = q.get("error_extrap", q.get("error"))
+                e.update(length=round(q["length"], 3), kmax=round(q["max_curvature"], 2),
+                         rmin=round(q["R_min"], 3), err=float("%.1e" % err))
+            res[k] = e
+        if r["solved"]:
+            g["tau"] = rnd(tau_points(r))
+        for k in ("seg", "grad"):
+            q = geo[k].get(str(i))
+            if q and q["solved"]:
+                g[k] = q["points"]
+        for k in ("multi", "clear"):
+            q = by[k].get(i)
+            if q and q.get("points"):
+                g[k] = rnd(resample(q["points"]))
+        for k in ("noswitch", "chain"):
+            q = by[k].get(i)
+            if q and q.get("geometry"):
+                pts = [np.array(pc["points"]) for pc in q["geometry"]]
+                g[k] = rnd(resample(np.vstack([x[:-1] for x in pts[:-1]] + [pts[-1]])))
+        targets.append(dict(idx=i, t=rnd(r["target"]), mag=round(r["magnitude"], 4), res=res, geo=g))
+    methods = []
+    for k, name, _ in METHODS:
+        recs = list(by[k].values())
+        if not recs:
+            continue
+        s = [q for q in recs if q["solved"]]
+        methods.append(dict(key=k, name=name, solved=len(s), total=len(recs),
+                            median_seconds=round(float(np.median([q["seconds"] for q in s])), 2) if s else None,
+                            median_length=round(float(np.median([q["length"] for q in s])), 2) if s else None,
+                            median_kmax=round(float(np.median([q["max_curvature"] for q in s])), 1) if s else None))
+    common = [i for i in by["tau"] if all(by[k].get(i, {}).get("solved") for k in ("tau", "seg", "grad"))]
+    return dict(
+        asof=time.strftime("%Y-%m-%d %H:%M"),
+        loop=rnd(m6.loop_points(160)), loop_field=rnd(m6.LOOP_FIELD), junction=rnd(m6.loop_points(1)[0]),
+        loop_tangent=rnd(m6.LOOP_TANGENT),
+        limits=dict(R_min=0.5, R_max=8.0, kappa_max=10.0, budget=data["tau"]["budget"]),
+        bands=BANDS, methods=methods, targets=targets, milestones=milestones(),
+        closed=load("n4_closed_coil.json"),
+        copper=copper_rows(),
+        flat_search=load("n8_flat_search.json"),
+        junctions=junction_summary(),
+        chain=chain_designs(),
+        closed_search=closed_search(),
+        length=length_results(),
+        fair=fair_rows(),
+        robustness=dict(validity=(load("n7_robustness_1.json") or {}).get("validity"),
+                        sampling=(load("n7_robustness_2.json") or {}).get("sampling_gap")),
+        common=dict(n=len(common), median_length={
+            k: round(float(np.median([by[k][i]["length"] for i in common])), 2) for k in ("tau", "seg", "grad")}),
+    )
+
+
+def export():
+    os.makedirs(VIZ, exist_ok=True)
+    d = gather()
+    path = os.path.join(VIZ, "data.json")
+    json.dump(d, open(path, "w"), separators=(",", ":"))
+    print(f"wrote {path} ({os.path.getsize(path) / 1024:.0f} KB): "
+          f"{len(d['targets'])} targets, methods {[m['key'] for m in d['methods']]}, "
+          f"geometry: " + ", ".join(f"{k} {sum(k in t['geo'] for t in d['targets'])}" for k, _, _ in METHODS))
+    return d
+
+
+# ------------------------------------------------------------------ figures
+
+SERIES = {"tau": "#257de0", "seg": "#f47230", "grad": "#00b894", "multi": "#f2a600", "clear": "#ee7fac",
+          "noswitch": "#008a17", "chain": "#6a4ce2"}
+INK, INK2, GRID = "#191919", "#666666", "#e4e4e4"
+
+
+def figures(d=None):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    d = d or json.load(open(os.path.join(VIZ, "data.json")))
+    os.makedirs(FIG, exist_ok=True)
+    plt.rcParams.update({"font.size": 9, "axes.edgecolor": INK2, "axes.labelcolor": INK2,
+                         "xtick.color": INK2, "ytick.color": INK2, "axes.spines.top": False,
+                         "axes.spines.right": False, "figure.dpi": 140})
+    names = {m["key"]: m["name"] for m in d["methods"]}
+    T = d["targets"]
+
+    # 1. reach: one panel per method, solved = filled, not solved = hollow
+    keys = [m["key"] for m in d["methods"]]
+    fig, axes = plt.subplots(1, len(keys), figsize=(3.4 * len(keys), 3.3), sharey=True)
+    for ax, k in zip(np.atleast_1d(axes), keys):
+        x = np.array([-t["t"][1] for t in T])
+        y = np.array([t["mag"] for t in T])
+        s = np.array([t["res"].get(k, {}).get("solved", False) for t in T])
+        ax.scatter(x[~s], y[~s], s=26, facecolors="none", edgecolors=SERIES[k], linewidths=1.1, label="not solved")
+        ax.scatter(x[s], y[s], s=26, color=SERIES[k], edgecolors="white", linewidths=0.6, label="solved")
+        ax.set_title(f"{names[k]}\n{s.sum()} of {len(s)} solved", fontsize=9, color=INK, loc="left")
+        ax.set_xlabel("target component in the loop's own sense")
+        ax.grid(color=GRID, linewidth=0.6)
+        ax.set_axisbelow(True)
+    np.atleast_1d(axes)[0].set_ylabel("target field magnitude")
+    np.atleast_1d(axes)[0].legend(frameon=False, loc="upper left", fontsize=8)
+    fig.tight_layout()
+    fig.savefig(os.path.join(FIG, "reach.png"))
+    plt.close(fig)
+
+    # 2. solved fraction by magnitude band
+    fig, ax = plt.subplots(figsize=(6.4, 3.2))
+    w = 0.8 / len(keys)
+    for j, k in enumerate(keys):
+        for b, (lo, hi) in enumerate(d["bands"]):
+            g = [t for t in T if lo <= t["mag"] < hi]
+            n = sum(t["res"].get(k, {}).get("solved", False) for t in g)
+            xb = b + (j - (len(keys) - 1) / 2) * w
+            ax.bar(xb, n / len(g), width=w * 0.86, color=SERIES[k], label=names[k] if b == 0 else None)
+            ax.text(xb, n / len(g) + 0.02, f"{n}/{len(g)}", ha="center", va="bottom", fontsize=7, color=INK2)
+    ax.set_xticks(range(len(d["bands"])))
+    ax.set_xticklabels([f"{lo:.2f}–{hi:.2f}" for lo, hi in d["bands"]])
+    ax.set_xlabel("target field magnitude")
+    ax.set_ylabel("fraction solved")
+    ax.set_ylim(0, 1.18)
+    ax.grid(axis="y", color=GRID, linewidth=0.6)
+    ax.set_axisbelow(True)
+    ax.legend(frameon=False, fontsize=8, ncol=2, loc="upper center", bbox_to_anchor=(0.5, 1.22))
+    fig.tight_layout()
+    fig.savefig(os.path.join(FIG, "solved_by_magnitude.png"))
+    plt.close(fig)
+
+    # 3. gallery: wires of a few targets, all methods that have geometry
+    pick = [t for t in T if len(t["geo"]) >= 3][:6] or [t for t in T if t["geo"]][:6]
+    if pick:
+        fig = plt.figure(figsize=(3.3 * 3, 3.2 * ((len(pick) + 2) // 3)))
+        loop = np.array(d["loop"])
+        for n, t in enumerate(pick):
+            ax = fig.add_subplot((len(pick) + 2) // 3, 3, n + 1, projection="3d")
+            ax.plot(*loop.T, color="#9c9c9c", linewidth=1.2)
+            for k, pts in t["geo"].items():
+                p = np.array(pts)
+                ax.plot(*p.T, color=SERIES[k], linewidth=1.6, label=names.get(k, k))
+            ax.scatter([0], [0], [0], color=INK, s=14)
+            ax.set_title(f"target {t['idx']}: ({t['t'][0]:.2f}, {t['t'][1]:.2f}, {t['t'][2]:.2f})", fontsize=8, color=INK)
+            ax.set_box_aspect((1, 1, 1))
+            lim = 2.2
+            ax.set_xlim(-lim, lim); ax.set_ylim(-lim, lim); ax.set_zlim(-lim, lim)
+            ax.tick_params(labelsize=6)
+            if n == 0:
+                ax.legend(frameon=False, fontsize=6, loc="upper left")
+        fig.tight_layout()
+        fig.savefig(os.path.join(FIG, "design_gallery.png"))
+        plt.close(fig)
+    # 5. copper: final lengths on the arc problems
+    rows = d.get("copper")
+    if rows:
+        fig, axes = plt.subplots(1, 2, figsize=(9.6, 3.4))
+        for ax, ang in zip(axes, (0.2, 0.4)):
+            g = [r for r in rows if abs(r["angle"] - ang) < 1e-9]
+            for j, r in enumerate(g):
+                col = SERIES["seg"] if r["method"].startswith("Straight") else SERIES["grad"] if r["method"].startswith("Gradient") else SERIES["tau"]
+                vals = [v for v in r["lengths"] if v is not None]
+                ax.scatter(vals, [j] * len(vals), color=col, s=30, edgecolors="white", linewidths=0.6, zorder=3)
+                miss = sum(v is None for v in r["lengths"])
+                if miss:
+                    ax.text(ax.get_xlim()[1], j, f"  {miss} not solved", va="center", fontsize=7, color=INK2)
+            ax.axvline(2 * ang, color=INK, linewidth=1.0)
+            ax.text(2 * ang, len(g) - 0.4, " circular arc", fontsize=7.5, color=INK, va="bottom")
+            ax.set_yticks(range(len(g)))
+            ax.set_yticklabels([r["method"] for r in g] if ang == 0.2 else [""] * len(g), fontsize=7.5)
+            ax.set_ylim(-0.6, len(g) + 0.2)
+            ax.invert_yaxis()
+            ax.set_xlabel("wire length (one dot per run)")
+            ax.set_title(f"field of a {ang} rad arc", fontsize=9, color=INK, loc="left")
+            ax.grid(axis="x", color=GRID, linewidth=0.6)
+            ax.set_axisbelow(True)
+        fig.tight_layout()
+        fig.savefig(os.path.join(FIG, "copper_lengths.png"))
+        plt.close(fig)
+
+    # 6. robustness: validity by wire family and thresholds
+    rob = (d.get("robustness") or {}).get("validity")
+    if rob:
+        settings = [(0.5, 10.0), (0.25, 10.0), (1.0, 10.0), (0.5, 5.0), (0.5, 20.0)]
+        labels = ["baseline\nfloor 0.5, bend 10", "floor 0.25", "floor 1.0", "bend 5", "bend 20"]
+        fig, axes = plt.subplots(2, 2, figsize=(9.6, 5.2), sharey=True)
+        for a_row, fam in zip(axes, ("trigonometric", "helix")):
+            for ax, order in zip(a_row, ("order2", "order3")):
+                for j, delta in enumerate((0.01, 0.03, 0.3)):
+                    vals = [next(r[order] for r in rob if r["family"] == fam and r["R_min"] == s[0]
+                                 and r["kappa_max"] == s[1] and abs(r["delta"] - delta) < 1e-9) for s in settings]
+                    x = np.arange(len(settings)) + (j - 1) * 0.26
+                    ax.bar(x, vals, width=0.23, color=[SERIES["tau"], SERIES["seg"], SERIES["grad"]][j],
+                           label=f"target moved by {delta} of the wire scale" if (fam == "trigonometric" and order == "order2") else None)
+                ax.set_xticks(range(len(settings)))
+                ax.set_xticklabels(labels, fontsize=7)
+                ax.set_ylim(0, 1.05)
+                ax.grid(axis="y", color=GRID, linewidth=0.6)
+                ax.set_axisbelow(True)
+                ax.set_title(f"{fam} wires, {'linear' if order == 'order2' else 'tangent-continuous'} connection", fontsize=8.5, color=INK, loc="left")
+            a_row[0].set_ylabel("fraction within limits")
+        axes[0][0].legend(frameon=False, fontsize=7, loc="lower left")
+        fig.tight_layout()
+        fig.savefig(os.path.join(FIG, "robustness_validity.png"))
+        plt.close(fig)
+
+    # 7. flat-output search: residual against polynomial degree
+    fs = d.get("flat_search")
+    if fs:
+        fig, ax = plt.subplots(figsize=(5.6, 3.4))
+        names = {"planted": "control: planted solution", "leaf": "control: two rows (leaf output)", "full": "the open problem: all three rows"}
+        cols = {"planted": SERIES["grad"], "leaf": SERIES["seg"], "full": SERIES["tau"]}
+        for k in ("planted", "leaf", "full"):
+            g = sorted([r for r in fs if r["problem"] == k], key=lambda r: r["degree"])
+            ax.semilogy([r["degree"] for r in g], [r["rms_minor"] for r in g], marker="o", markersize=5,
+                        linewidth=2, color=cols[k])
+            ax.text(g[-1]["degree"] + 0.1, g[-1]["rms_minor"], names[k], fontsize=7.5, color=INK, va="center")
+        ax.set_xlim(1.8, 10.6)
+        ax.set_xticks(range(2, 8))
+        ax.set_xlabel("polynomial degree of the trial map")
+        ax.set_ylabel("distance from rank 1 (residual)")
+        ax.grid(color=GRID, linewidth=0.6)
+        ax.set_axisbelow(True)
+        ax.set_title("Search for a fully flat output: the residual stalls", fontsize=9, color=INK, loc="left")
+        fig.tight_layout()
+        fig.savefig(os.path.join(FIG, "flat_search.png"))
+        plt.close(fig)
+
+    # 8. junction primitive
+    J = d.get("junctions")
+    if J:
+        fig = plt.figure(figsize=(10.2, 3.6))
+        ax = fig.add_subplot(1, 2, 1)
+        labels = {"scored": "chart chosen by score", "random": "any valid chart", "same": "no junction (same chart)"}
+        cols = {"scored": SERIES["tau"], "random": SERIES["seg"], "same": "#9c9c9c"}
+        for j, k in enumerate(("scored", "random", "same")):
+            m = J["methods"][k]
+            vals = [m["first"] / J["n"], m["walk"] / J["n"], m["turn"] / J["n"]]
+            x = np.arange(3) + (j - 1) * 0.27
+            ax.bar(x, vals, width=0.24, color=cols[k], label=labels[k])
+            for xi, v in zip(x, vals):
+                ax.text(xi, v + 0.015, f"{v:.2f}", ha="center", fontsize=7, color=INK2)
+        ax.set_xticks(range(3))
+        ax.set_xticklabels(["a first step\nwithin limits", "a 4-step\ncontinuation", "turned back across\nthe old chart's tau"], fontsize=8)
+        ax.set_ylabel(f"fraction of {J['n']} branch ends")
+        ax.set_ylim(0, 1.0)
+        ax.grid(axis="y", color=GRID, linewidth=0.6)
+        ax.set_axisbelow(True)
+        ax.legend(frameon=False, fontsize=7.5, loc="upper right")
+        ax.set_title("What a junction buys at a branch end", fontsize=9, color=INK, loc="left")
+        if J["examples"]:
+            ax3 = fig.add_subplot(1, 2, 2, projection="3d")
+            ex = J["examples"][0]
+            o, nw = np.array(ex["old"]), np.array(ex["new"])
+            ax3.plot(*o.T, color=SERIES["tau"], linewidth=2, label="branch in the z chart")
+            ax3.plot(*nw.T, color=SERIES["seg"], linewidth=2, label="continuation in the chosen chart")
+            ax3.scatter(*o[-1], color=INK, s=16)
+            ax3.scatter([0], [0], [0], color=INK, s=14)
+            ax3.text(0, 0, 0, " A", fontsize=8, color=INK2)
+            ax3.set_box_aspect((1, 1, 1))
+            lim = 2.1
+            ax3.set_xlim(-lim, lim); ax3.set_ylim(-lim, lim); ax3.set_zlim(-0.2, 2 * lim - 0.2)
+            ax3.tick_params(labelsize=6)
+            ax3.legend(frameon=False, fontsize=7, loc="upper left")
+            ax3.set_title("One continuation that turns back (black dot: junction)", fontsize=8.5, color=INK)
+        fig.tight_layout()
+        fig.savefig(os.path.join(FIG, "junction_primitive.png"))
+        plt.close(fig)
+
+    # 9. chained designs: pieces coloured by chart, junctions marked
+    CH = d.get("chain")
+    if CH and CH["designs"]:
+        pick = [x for x in CH["designs"] if x["variant"] == "reach"][:6] or [x for x in CH["designs"] if x["variant"] == "chained"][:6]
+        cols = [SERIES["tau"], SERIES["seg"], SERIES["grad"], SERIES["multi"]]
+        fig = plt.figure(figsize=(3.4 * 3, 3.3 * ((len(pick) + 2) // 3)))
+        loop = np.array(d["loop"])
+        for n, x in enumerate(pick):
+            ax = fig.add_subplot((len(pick) + 2) // 3, 3, n + 1, projection="3d")
+            ax.plot(*loop.T, color="#9c9c9c", linewidth=1.0)
+            for k, pc in enumerate(x["pieces"]):
+                p = np.array(pc["points"])
+                ax.plot(*p.T, color=cols[k % 4], linewidth=2.0)
+                if k > 0:
+                    ax.scatter(*p[0], color=INK, s=14, zorder=5)
+            ax.scatter([0], [0], [0], color=INK, s=12)
+            ax.set_box_aspect((1, 1, 1))
+            lim = 2.2
+            ax.set_xlim(-lim, lim); ax.set_ylim(-lim, lim); ax.set_zlim(-lim, lim)
+            ax.tick_params(labelsize=6)
+            ax.set_title(f"{x['label']}: {x['n_pieces']} pieces, length {x['length']:.2f}", fontsize=8, color=INK)
+        fig.suptitle("Chained designs for targets opposing the loop (colour = chart, black dots = junctions)", fontsize=9, color=INK)
+        fig.tight_layout()
+        fig.savefig(os.path.join(FIG, "chained_designs.png"))
+        plt.close(fig)
+
+    # 11. closed coils found by search
+    CS = d.get("closed_search")
+    if CS and CS["designs"]:
+        pick = CS["designs"][:6]
+        cols = [SERIES["tau"], SERIES["seg"], SERIES["grad"], SERIES["multi"]]
+        fig = plt.figure(figsize=(3.4 * 3, 3.4 * ((len(pick) + 2) // 3)))
+        for n, x in enumerate(pick):
+            ax = fig.add_subplot((len(pick) + 2) // 3, 3, n + 1, projection="3d")
+            for q in x["before"]:
+                ax.plot(*np.array(q).T, color="#9c9c9c", linewidth=0.9, linestyle="--")
+            for k, pc in enumerate(x["pieces"]):
+                q = np.array(pc["points"])
+                ax.plot(*q.T, color=cols[k % 4], linewidth=2.0)
+                ax.scatter(*q[0], color=INK, s=10, zorder=5)
+            ax.scatter([0], [0], [0], color=INK, s=12)
+            tg = np.array(x["target"])
+            ax.plot(*np.stack([np.zeros(3), tg / np.linalg.norm(tg) * x["radius"] * 0.8]).T, color=INK, linewidth=1.2)
+            lim = max(x["rmax"], 1.5)
+            ax.set_xlim(-lim, lim); ax.set_ylim(-lim, lim); ax.set_zlim(-lim, lim)
+            ax.set_box_aspect((1, 1, 1))
+            ax.tick_params(labelsize=6)
+            ax.set_title(f"{x['label']}: {x['n_pieces']} pieces, length {x['length']:.1f} (circle {x['circle']:.1f})", fontsize=8, color=INK)
+        fig.suptitle(f"Closed coils found by search: {CS['solved']} of {CS['total']} tasks "
+                     "(colour = chart, dots = junctions, dashed = chain before closing, line = target field)", fontsize=9, color=INK)
+        fig.tight_layout()
+        fig.savefig(os.path.join(FIG, "closed_search.png"))
+        plt.close(fig)
+
+    # 12. length before and after shortening
+    LR = d.get("length")
+    if LR and (LR.get("closed") or LR.get("open")):
+        fig, axs = plt.subplots(1, 3, figsize=(12.0, 3.9), gridspec_kw=dict(width_ratios=[1, 1.25, 1]))
+        ax = axs[0]
+        if LR.get("closed"):
+            rows = sorted(LR["closed"]["rows"], key=lambda r: r["after"] / r["circle"])
+            for j, r in enumerate(rows):
+                ax.plot([r["before"] / r["circle"], r["after"] / r["circle"]], [j, j], color=GRID, linewidth=2, zorder=1)
+            ax.scatter([r["before"] / r["circle"] for r in rows], range(len(rows)), s=22, color="#9c9c9c", label="as closed", zorder=2)
+            ax.scatter([r["after"] / r["circle"] for r in rows], range(len(rows)), s=22, color=SERIES["chain"], label="shortened", zorder=3)
+            ax.axvline(1.0, color=INK2, linewidth=0.8, linestyle="--")
+            ax.set_xlabel("length / circle with the same field strength")
+            ax.set_ylabel("closed coil (sorted)")
+            ax.set_yticks([])
+            ax.legend(frameon=False, fontsize=7)
+            ax.set_title("Closed coils", fontsize=9, color=INK)
+        ax = axs[1]
+        if LR.get("open"):
+            rows = [r for r in LR["open"]["rows"] if r["gradient"]]
+            hi = max(max(r["before"] for r in rows), max(r["gradient"] for r in rows)) * 1.05
+            ax.plot([0, hi], [0, hi], color=INK2, linewidth=0.8, linestyle="--")
+            ax.scatter([r["gradient"] for r in rows], [r["before"] for r in rows], s=18, color="#9c9c9c", label="chained, as planned")
+            ax.scatter([r["gradient"] for r in rows], [r["after"] for r in rows], s=18, color=SERIES["chain"], label="chained, shortened")
+            ax.set_xlabel("length, gradient spline optimisation (same target)")
+            ax.set_ylabel("length, chained planner")
+            ax.set_xlim(0, hi); ax.set_ylim(0, hi)
+            ax.legend(frameon=False, fontsize=7, loc="upper left")
+            ax.set_title("Open designs under the common requirements", fontsize=9, color=INK)
+        ax = axs[2]
+        if LR.get("arcs"):
+            rows = [r for r in LR["arcs"] if r["floor"] == 0.5]
+            for j, r in enumerate(rows):
+                for k, (key, col, name) in enumerate((("phase2", SERIES["tau"], "single branch, shrinking bound (Phase 2)"),
+                                                     ("gradient", SERIES["grad"], "gradient spline"),
+                                                     ("segments", SERIES["seg"], "straight segments"),
+                                                     ("before", "#9c9c9c", "chained, as planned"),
+                                                     ("after", SERIES["chain"], "chained, shortened"))):
+                    v = [x / r["arc"] for x in r[key]]
+                    ax.scatter(v, [j + 0.14 * (k - 2)] * len(v), s=18, color=col, label=name if j == 0 else None)
+            ax.axvline(1.0, color=INK2, linewidth=0.8, linestyle="--")
+            ax.set_xscale("log")
+            ax.set_yticks(range(len(rows)))
+            ax.set_yticklabels([f"arc {r['angle']} rad" for r in rows], fontsize=8)
+            ax.set_xlabel("length / arc length (known good design)")
+            ax.legend(frameon=False, fontsize=6, loc="upper right")
+            ax.set_title("Circular-arc problems, floor 0.5", fontsize=9, color=INK)
+        for ax in axs:
+            ax.grid(True, color=GRID, linewidth=0.6)
+            ax.set_axisbelow(True)
+            for s_ in ("top", "right"):
+                ax.spines[s_].set_visible(False)
+        fig.tight_layout()
+        fig.savefig(os.path.join(FIG, "length.png"))
+        plt.close(fig)
+
+    # 10. fair comparison
+    FR = d.get("fair")
+    if FR:
+        fig, ax = plt.subplots(figsize=(9.6, 3.6))
+        colmap = {"Chained": SERIES["chain"], "Straight": SERIES["seg"], "Gradient": SERIES["grad"]}
+        cols = [next(v for k, v in colmap.items() if r["method"].startswith(k)) for r in FR]
+        for j, r in enumerate(FR):
+            ax.bar(j - 0.2, r["before"], width=0.36, color=cols[j], alpha=0.35)
+            ax.bar(j + 0.2, r["after"], width=0.36, color=cols[j])
+            ax.text(j - 0.2, r["before"] + 2, str(r["before"]), ha="center", fontsize=8, color=INK2)
+            ax.text(j + 0.2, r["after"] + 2, str(r["after"]), ha="center", fontsize=8, color=INK)
+        ax.set_xticks(range(len(FR)))
+        ax.set_xticklabels([r["method"].replace(", ", ",\n").replace(" and ", "\nand ") for r in FR], fontsize=7)
+        ax.set_ylabel("targets solved, of 120")
+        ax.set_ylim(0, 135)
+        ax.grid(axis="y", color=GRID, linewidth=0.6)
+        ax.set_axisbelow(True)
+        ax.set_title("Each method's own requirements (pale) and the common requirements (solid)", fontsize=9, color=INK, loc="left")
+        fig.tight_layout()
+        fig.savefig(os.path.join(FIG, "fair_comparison.png"))
+        plt.close(fig)
+
+    # 4. closed coil
+    C = d.get("closed")
+    if C:
+        fig = plt.figure(figsize=(5.2, 4.6))
+        ax = fig.add_subplot(111, projection="3d")
+        refp = np.array(C["reference_points"])
+        ax.plot(*refp.T, color="#9c9c9c", linewidth=0.9, linestyle=":", label="reference curve")
+        colors = {"B1": SERIES["tau"], "B2": SERIES["tau"], "C1": SERIES["seg"], "C2": SERIES["grad"]}
+        for pc in C["geometry"]:
+            p = np.array(pc["points"])
+            ax.plot(*p.T, color=colors[pc["name"]], linewidth=2.0)
+            ax.scatter(*p[0], color=INK, s=12)
+            mid = p[len(p) // 2]
+            ax.text(*mid, " " + pc["name"], fontsize=8, color=INK2)
+        ax.scatter([0], [0], [0], color=INK, s=18)
+        ax.text(0, 0, 0, " A", fontsize=8, color=INK2)
+        ax.set_box_aspect((1, 1, 0.7))
+        ax.set_xlim(-2, 2); ax.set_ylim(-2, 2); ax.set_zlim(-0.2, 1.8)
+        ax.tick_params(labelsize=6)
+        ax.set_title("Closed coil from four tau-gauge pieces in three charts\n(black dots are junctions)", fontsize=9, color=INK)
+        fig.tight_layout()
+        fig.savefig(os.path.join(FIG, "closed_coil.png"))
+        plt.close(fig)
+    print("wrote figures to", FIG, ":", sorted(os.listdir(FIG)))
+
+
+if __name__ == "__main__":
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "all"
+    data = None
+    if cmd in ("export", "all"):
+        data = export()
+    if cmd in ("figures", "all"):
+        figures(data)

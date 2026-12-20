@@ -1,0 +1,618 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coil planner lab</title>
+<meta name="claude:search" content="Results viewer for experiments on planning a wire path that produces a prescribed magnetic field at a point. It compares planning methods on 120 field targets, with a scatter chart of which targets each method solves, a bar chart by target magnitude, and a 3-D viewer that you drag to rotate to inspect each wire design. A research dashboard with a milestone status table and a full data table.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* layout: summary tiles, then chart + 3-D viewer side by side, then detail tables */
+:root {
+  --bg: #f4f5f7; --surface: #ffffff; --ink: #191919; --ink2: #666666; --line: #e1e3e8; --wire: #9aa0a8;
+  --s-tau: #257de0; --s-seg: #f47230; --s-grad: #00b894; --s-multi: #f2a600; --s-clear: #ee7fac; --s-noswitch: #008a17; --s-chain: #6a4ce2;
+  --font: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111214; --surface: #191919; --ink: #efefef; --ink2: #9c9c9c; --line: #2d2f34; --wire: #6d727a;
+    --s-tau: #338ced; --s-seg: #e76624; --s-grad: #00a888; --s-multi: #d28e05; --s-clear: #e24d8b; --s-noswitch: #0aac23; --s-chain: #9887ef;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #111214; --surface: #191919; --ink: #efefef; --ink2: #9c9c9c; --line: #2d2f34; --wire: #6d727a;
+  --s-tau: #338ced; --s-seg: #e76624; --s-grad: #00a888; --s-multi: #d28e05; --s-clear: #e24d8b; --s-noswitch: #0aac23; --s-chain: #9887ef;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--ink); font-family: var(--font); font-size: 15px; line-height: 1.45; }
+main { max-width: 1180px; margin: 0 auto; padding: 24px 20px 56px; display: flex; flex-direction: column; gap: 20px; }
+h1 { font-size: 26px; font-weight: 600; margin: 0; text-wrap: balance; }
+h2 { font-size: 16px; font-weight: 600; margin: 0 0 4px; text-wrap: balance; }
+p { margin: 0; max-width: 68ch; }
+.sub { color: var(--ink2); font-size: 13.5px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px; min-width: 0; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+.tile { display: flex; flex-direction: column; gap: 2px; }
+.tile .name { font-size: 13px; color: var(--ink2); display: flex; align-items: center; gap: 8px; }
+.tile .big { font-size: 30px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tile .big small { font-size: 15px; font-weight: 400; color: var(--ink2); }
+.tile .meta { font-size: 12.5px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.swatch { width: 12px; height: 12px; border-radius: 3px; flex: none; }
+.two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .two { grid-template-columns: minmax(0, 1fr); } }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+button { font: inherit; font-size: 13px; color: var(--ink); background: var(--surface); border: 1px solid var(--line);
+  border-radius: 7px; padding: 5px 10px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
+button:hover { border-color: var(--ink2); }
+button:focus-visible { outline: 2px solid var(--s-tau); outline-offset: 2px; }
+button[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+button[aria-pressed="false"] .swatch { opacity: 0.25; }
+.chart { position: relative; margin-top: 10px; }
+.chart svg { display: block; width: 100%; height: auto; }
+.tip { position: absolute; pointer-events: none; background: var(--ink); color: var(--surface); font-size: 12.5px;
+  padding: 7px 9px; border-radius: 6px; max-width: 260px; display: none; z-index: 2; font-variant-numeric: tabular-nums; }
+.tip b { font-weight: 600; }
+canvas { display: block; width: 100%; height: 400px; border-radius: 8px; background: var(--bg); touch-action: none; cursor: grab; }
+canvas:active { cursor: grabbing; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 500; color: var(--ink2); }
+td.num, th.num { text-align: right; }
+.scroll { overflow-x: auto; }
+.mono { font-family: var(--mono); font-size: 12.5px; }
+.pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px; white-space: nowrap; }
+.pill .dot { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--ink2); }
+.pill.done .dot { background: var(--ink); border-color: var(--ink); }
+.pill.next .dot { border-color: var(--ink); border-style: dashed; }
+details summary { cursor: pointer; font-weight: 500; }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12.5px; color: var(--ink2); margin-top: 8px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.ring { width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid var(--ink2); }
+.ring.fill { background: var(--ink2); }
+#err { color: var(--ink2); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Coil planner lab</h1>
+    <p class="sub" id="asof">Loading results…</p>
+  </header>
+
+  <section class="card">
+    <h2>What this shows</h2>
+    <p>Each method plans a wire that leaves a circular loop and must add a prescribed field vector at point A, within limits on bend radius and distance from A. The same 120 random field targets are given to every method, with 20 seconds per target. A design counts as solved only after its field is confirmed by direct Biot–Savart integration.</p>
+  </section>
+
+  <section class="tiles" id="tiles" aria-label="Targets solved by each method"></section>
+
+  <section class="two">
+    <div class="card">
+      <h2>Which targets each method solves</h2>
+      <p class="sub">One dot per target. Click a dot to open its designs in the viewer.</p>
+      <div class="row" id="methodButtons" style="margin-top:10px" role="group" aria-label="Method shown in the chart"></div>
+      <div class="chart" id="reachWrap"><svg id="reach" viewBox="0 0 560 360" role="img" aria-label="Scatter chart of targets solved"></svg><div class="tip" id="tipReach"></div></div>
+      <div class="legend"><span><i class="ring fill"></i>solved</span><span><i class="ring"></i>not solved</span><span><i class="ring" style="border-color:var(--ink);box-shadow:0 0 0 2px var(--ink)"></i>selected</span></div>
+    </div>
+    <div class="card">
+      <h2 id="viewTitle">Wire designs for the selected target</h2>
+      <p class="sub">Drag to rotate. Grey is the loop, the black dot is A, the arrow is the target field direction.</p>
+      <div class="row" style="margin-top:10px">
+        <button id="prev" type="button">Previous target</button>
+        <button id="next" type="button">Next target</button>
+        <button id="reset" type="button">Reset view</button>
+      </div>
+      <div class="row" id="geoButtons" style="margin-top:8px" role="group" aria-label="Designs shown in the viewer"></div>
+      <div style="margin-top:10px"><canvas id="view" aria-label="3-D view of the wire designs"></canvas></div>
+      <div class="scroll" style="margin-top:10px"><table id="metrics"></table></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Solved by target field magnitude</h2>
+    <p class="sub">Share of targets solved in each magnitude band. Labels give solved over total.</p>
+    <div class="legend" id="barLegend"></div>
+    <div class="chart" id="barWrap"><svg id="bars" viewBox="0 0 900 300" role="img" aria-label="Bar chart of the share of targets solved by magnitude band"></svg><div class="tip" id="tipBars"></div></div>
+  </section>
+
+  <section class="card" id="closedCard">
+    <h2>Closed coil glued from four pieces</h2>
+    <p class="sub" id="closedNote">A closed wire has to turn back across the planning coordinate, so it is built from four pieces in three charts. Drag to rotate.</p>
+    <div class="legend" id="closedLegend"></div>
+    <div style="margin-top:10px"><canvas id="closed" aria-label="3-D view of the closed coil"></canvas></div>
+    <div class="scroll" style="margin-top:10px"><table id="closedTable"></table></div>
+  </section>
+
+  <section class="card" id="copperCard">
+    <h2>Wire length against a known good design</h2>
+    <p class="sub">The target is the field that continuing the loop's own circle would make, so the circular arc is a known good design. Each cell lists the wire lengths of separate runs.</p>
+    <div class="scroll" style="margin-top:8px"><table id="copper"></table></div>
+  </section>
+
+  <section class="card" id="robCard">
+    <h2>How robust the connection rates are</h2>
+    <p class="sub">Share of connections that stay within the distance and bend limits when the target is moved off the wire, for two wire families and five settings of the limits. Linear connections leave a kink at each join; tangent-continuous ones do not.</p>
+    <div class="scroll" style="margin-top:8px"><table id="rob"></table></div>
+    <p class="sub" id="robNote" style="margin-top:8px"></p>
+  </section>
+
+  <section class="card" id="fairCard">
+    <h2>All three methods under the same requirements</h2>
+    <p class="sub">Every method must return a smooth wire that meets the distance bounds, the bend limit as true curvature, and a clearance of 0.10 to itself, to the loop and for its radial lead. "Before" is each method under its own earlier requirements.</p>
+    <div class="scroll" style="margin-top:8px"><table id="fair"></table></div>
+  </section>
+
+  <section class="card" id="chainCard">
+    <h2 id="chainTitle">Chained designs</h2>
+    <p class="sub" id="chainNote"></p>
+    <div class="row" style="margin-top:10px">
+      <button id="chainPrev" type="button">Previous design</button>
+      <button id="chainNext" type="button">Next design</button>
+    </div>
+    <div style="margin-top:10px"><canvas id="chainView" aria-label="3-D view of a chained design"></canvas></div>
+    <div class="legend" id="chainLegend"></div>
+    <div class="scroll" style="margin-top:10px"><table id="chainTable"></table></div>
+  </section>
+
+  <section class="card" id="searchCard">
+    <h2 id="searchTitle">Closed coils found by search</h2>
+    <p class="sub" id="searchNote"></p>
+    <div class="controls">
+      <button id="searchPrev" type="button">Previous coil</button>
+      <button id="searchNext" type="button">Next coil</button>
+    </div>
+    <div style="margin-top:10px"><canvas id="searchView" aria-label="3-D view of a closed coil found by search"></canvas></div>
+    <div class="legend" id="searchLegend"></div>
+    <div class="scroll" style="margin-top:10px"><table id="searchTable"></table></div>
+  </section>
+
+  <section class="card" id="lengthCard">
+    <h2 id="lengthTitle">Shortening finished designs</h2>
+    <p class="sub" id="lengthNote"></p>
+    <div class="scroll"><table id="lengthSummary"></table></div>
+    <div class="controls" style="margin-top:12px">
+      <button id="lengthPrev" type="button">Previous design</button>
+      <button id="lengthNext" type="button">Next design</button>
+    </div>
+    <div style="margin-top:10px"><canvas id="lengthView" aria-label="3-D view of a design before and after shortening"></canvas></div>
+    <div class="legend" id="lengthLegend"></div>
+    <div class="scroll" style="margin-top:10px"><table id="lengthTable"></table></div>
+    <h3 style="margin:16px 0 6px;font-size:14px">Circular-arc problems, where a good design is known</h3>
+    <div class="scroll"><table id="lengthArcs"></table></div>
+  </section>
+
+  <section class="card" id="junctionCard">
+    <h2>Junctions: continuing a branch in another chart</h2>
+    <p class="sub" id="junctionNote"></p>
+    <div class="scroll" style="margin-top:8px"><table id="junction"></table></div>
+  </section>
+
+  <section class="card" id="flatCard">
+    <h2>Search for a fully flat output</h2>
+    <p class="sub">A fully flat output of the remaining kind exists only if a certain matrix can be made rank 1 everywhere near a point. The table shows how far the best polynomial trial map stays from rank 1 as its degree rises. The two controls are problems where a solution is known to exist.</p>
+    <div class="scroll" style="margin-top:8px"><table id="flat"></table></div>
+  </section>
+
+  <section class="card">
+    <h2>Milestones</h2>
+    <p class="sub">Status as recorded in PROGRESS.md. M rows are Phase 1, N rows are Phase 2.</p>
+    <div class="scroll" style="margin-top:8px"><table id="miles"></table></div>
+  </section>
+
+  <section class="card">
+    <details>
+      <summary>All targets as a table</summary>
+      <div class="scroll" style="margin-top:8px"><table id="all"></table></div>
+    </details>
+  </section>
+  <p id="err" class="sub"></p>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const NS = "http://www.w3.org/2000/svg";
+const el = (tag, attrs = {}, text) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text != null) e.textContent = text; return e; };
+const h = (tag, attrs = {}, html) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (html != null) e.innerHTML = html; return e; };
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const fmt = (v, d = 2) => (v == null || Number.isNaN(v)) ? "–" : Number(v).toFixed(d);
+const vec = t => "(" + t.map(v => v.toFixed(2)).join(", ") + ")";
+
+let D = null;
+const S = { method: "tau", sel: 0, show: {}, yaw: -0.6, pitch: 0.35 };
+
+function methodName(k) { const m = D.methods.find(m => m.key === k); return m ? m.name : k; }
+function tip(box, wrap, evt, html) {
+  box.innerHTML = html; box.style.display = "block";
+  const r = wrap.getBoundingClientRect();
+  let x = evt.clientX - r.left + 12, y = evt.clientY - r.top + 12;
+  if (x + box.offsetWidth > r.width) x = Math.max(0, evt.clientX - r.left - box.offsetWidth - 12);
+  box.style.left = x + "px"; box.style.top = y + "px";
+}
+
+function drawTiles() {
+  const c = $("tiles"); c.innerHTML = "";
+  for (const m of D.methods) {
+    const t = h("div", { class: "card tile" });
+    t.append(h("div", { class: "name" }, `<i class="swatch" style="background:var(--s-${m.key})"></i>${m.name}`));
+    t.append(h("div", { class: "big" }, `${m.solved} <small>of ${m.total} solved</small>`));
+    t.append(h("div", { class: "meta" }, `median ${fmt(m.median_seconds, 1)} s to solve · median length ${fmt(m.median_length)}`));
+    c.append(t);
+  }
+}
+
+function drawMethodButtons() {
+  const c = $("methodButtons"); c.innerHTML = "";
+  for (const m of D.methods) {
+    const b = h("button", { type: "button", "aria-pressed": String(S.method === m.key) }, `<i class="swatch" style="background:var(--s-${m.key})"></i>${m.name}`);
+    b.addEventListener("click", () => { S.method = m.key; drawMethodButtons(); drawReach(); });
+    c.append(b);
+  }
+}
+
+function drawReach() {
+  const svg = $("reach"); svg.innerHTML = "";
+  const W = 560, H = 360, L = 52, R = 14, T = 12, B = 46;
+  const xs = v => L + (v + 0.62) / 1.24 * (W - L - R), ys = v => H - B - v / 0.62 * (H - T - B);
+  for (const v of [-0.6, -0.3, 0, 0.3, 0.6]) {
+    svg.append(el("line", { x1: xs(v), x2: xs(v), y1: T, y2: H - B, stroke: css("--line"), "stroke-width": v === 0 ? 1.4 : 1 }));
+    svg.append(el("text", { x: xs(v), y: H - B + 16, "text-anchor": "middle", "font-size": 11, fill: css("--ink2") }, v.toFixed(1)));
+  }
+  for (const v of [0, 0.2, 0.4, 0.6]) {
+    svg.append(el("line", { x1: L, x2: W - R, y1: ys(v), y2: ys(v), stroke: css("--line") }));
+    svg.append(el("text", { x: L - 8, y: ys(v) + 4, "text-anchor": "end", "font-size": 11, fill: css("--ink2") }, v.toFixed(1)));
+  }
+  svg.append(el("text", { x: (L + W - R) / 2, y: H - 8, "text-anchor": "middle", "font-size": 12, fill: css("--ink2") }, "target component in the loop's own sense (negative opposes the loop)"));
+  const yl = el("text", { x: 14, y: (T + H - B) / 2, "text-anchor": "middle", "font-size": 12, fill: css("--ink2"), transform: `rotate(-90 14 ${(T + H - B) / 2})` }, "target field magnitude");
+  svg.append(yl);
+  const col = css("--s-" + S.method), surf = css("--surface");
+  D.targets.forEach((t, i) => {
+    const r = t.res[S.method], ok = r && r.solved;
+    const cx = xs(-t.t[1]), cy = ys(t.mag);
+    if (i === S.sel) svg.append(el("circle", { cx, cy, r: 9, fill: "none", stroke: css("--ink"), "stroke-width": 2 }));
+    const c = el("circle", { cx, cy, r: 5, fill: ok ? col : surf, stroke: ok ? surf : col, "stroke-width": ok ? 1.5 : 1.6 });
+    svg.append(c);
+    const hit = el("circle", { cx, cy, r: 10, fill: "transparent", style: "cursor:pointer", tabindex: 0 });
+    const html = () => `<b>Target ${t.idx}</b> ${vec(t.t)}<br>magnitude ${t.mag.toFixed(2)}<br>` +
+      D.methods.map(m => { const q = t.res[m.key]; return `${m.name}: ${q && q.solved ? "solved in " + fmt(q.seconds, 1) + " s, length " + fmt(q.length) : "not solved"}`; }).join("<br>");
+    hit.addEventListener("pointermove", e => tip($("tipReach"), $("reachWrap"), e, html()));
+    hit.addEventListener("pointerleave", () => $("tipReach").style.display = "none");
+    hit.addEventListener("click", () => select(i));
+    hit.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(i); } });
+    svg.append(hit);
+  });
+}
+
+function drawBars() {
+  const svg = $("bars"); svg.innerHTML = "";
+  const W = 900, H = 300, L = 46, R = 10, T = 22, B = 40;
+  const ms = D.methods, nb = D.bands.length, gw = (W - L - R) / nb, bw = Math.min(46, gw * 0.8 / ms.length);
+  const ys = v => H - B - v * (H - T - B);
+  for (const v of [0, 0.25, 0.5, 0.75, 1]) {
+    svg.append(el("line", { x1: L, x2: W - R, y1: ys(v), y2: ys(v), stroke: css("--line") }));
+    svg.append(el("text", { x: L - 8, y: ys(v) + 4, "text-anchor": "end", "font-size": 11, fill: css("--ink2") }, Math.round(v * 100) + "%"));
+  }
+  D.bands.forEach((band, b) => {
+    const g = D.targets.filter(t => t.mag >= band[0] && t.mag < band[1]);
+    const cx = L + gw * (b + 0.5);
+    svg.append(el("text", { x: cx, y: H - B + 18, "text-anchor": "middle", "font-size": 12, fill: css("--ink2") }, band[0].toFixed(2) + " to " + band[1].toFixed(2)));
+    ms.forEach((m, j) => {
+      const n = g.filter(t => t.res[m.key] && t.res[m.key].solved).length, f = g.length ? n / g.length : 0;
+      const x = cx + (j - (ms.length - 1) / 2) * (bw + 2) - bw / 2, y = ys(f), hh = Math.max(H - B - y, 0.5), rr = Math.min(4, hh);
+      const p = el("path", { d: `M${x},${H - B} V${y + rr} Q${x},${y} ${x + rr},${y} H${x + bw - rr} Q${x + bw},${y} ${x + bw},${y + rr} V${H - B} Z`, fill: css("--s-" + m.key) });
+      p.addEventListener("pointermove", e => tip($("tipBars"), $("barWrap"), e, `<b>${m.name}</b><br>magnitude ${band[0].toFixed(2)} to ${band[1].toFixed(2)}<br>${n} of ${g.length} solved (${Math.round(f * 100)}%)`));
+      p.addEventListener("pointerleave", () => $("tipBars").style.display = "none");
+      svg.append(p);
+      svg.append(el("text", { x: x + bw / 2, y: y - 5, "text-anchor": "middle", "font-size": 10.5, fill: css("--ink2") }, n + "/" + g.length));
+    });
+  });
+  svg.append(el("text", { x: (L + W - R) / 2, y: H - 4, "text-anchor": "middle", "font-size": 12, fill: css("--ink2") }, "target field magnitude"));
+  $("barLegend").innerHTML = ms.map(m => `<span><i class="swatch" style="background:var(--s-${m.key})"></i>${m.name}</span>`).join("");
+}
+
+function select(i) {
+  S.sel = (i + D.targets.length) % D.targets.length;
+  const t = D.targets[S.sel];
+  for (const k in t.geo) if (!(k in S.show)) S.show[k] = true;
+  drawReach(); drawGeoButtons(); drawMetrics(); drawView();
+}
+
+function drawGeoButtons() {
+  const t = D.targets[S.sel], c = $("geoButtons"); c.innerHTML = "";
+  $("viewTitle").textContent = `Wire designs for target ${t.idx} ${vec(t.t)}`;
+  const keys = D.methods.map(m => m.key).filter(k => t.geo[k]);
+  if (!keys.length) { c.append(h("span", { class: "sub" }, "No stored geometry for this target. Its results are in the table below.")); return; }
+  for (const k of keys) {
+    const b = h("button", { type: "button", "aria-pressed": String(S.show[k] !== false) }, `<i class="swatch" style="background:var(--s-${k})"></i>${methodName(k)}`);
+    b.addEventListener("click", () => { S.show[k] = S.show[k] === false; drawGeoButtons(); drawView(); });
+    c.append(b);
+  }
+}
+
+function drawMetrics() {
+  const t = D.targets[S.sel];
+  let s = "<tr><th>Method</th><th>Result</th><th class='num'>Time (s)</th><th class='num'>Length</th><th class='num'>Max curvature</th><th class='num'>Min distance</th><th class='num'>Field error</th></tr>";
+  for (const m of D.methods) {
+    const q = t.res[m.key]; if (!q) continue;
+    s += `<tr><td><i class="swatch" style="display:inline-block;background:var(--s-${m.key});margin-right:7px"></i>${m.name}</td><td>${q.solved ? "solved" : "not solved"}</td><td class="num">${fmt(q.seconds, 1)}</td><td class="num">${fmt(q.length)}</td><td class="num">${fmt(q.kmax, 1)}</td><td class="num">${fmt(q.rmin)}</td><td class="num">${q.err == null ? "–" : Number(q.err).toExponential(0)}</td></tr>`;
+  }
+  $("metrics").innerHTML = s;
+}
+
+function drawView() {
+  const cv = $("view"), dpr = window.devicePixelRatio || 1, w = cv.clientWidth, hgt = cv.clientHeight;
+  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(hgt * dpr); }
+  const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, hgt);
+  const cy = Math.cos(S.yaw), sy = Math.sin(S.yaw), cp = Math.cos(S.pitch), sp = Math.sin(S.pitch), sc = Math.min(w, hgt) / 5.4;
+  const P = p => { const x = cy * p[0] + sy * p[1], y = -sy * p[0] + cy * p[1], z = p[2]; return [w / 2 + sc * x, hgt / 2 - sc * (cp * z + sp * y)]; };
+  const line = (pts, color, width, dash) => { if (!pts.length) return; g.beginPath(); pts.forEach((p, i) => { const q = P(p); i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]); }); g.strokeStyle = color; g.lineWidth = width; g.setLineDash(dash || []); g.lineJoin = "round"; g.stroke(); g.setLineDash([]); };
+  const ink = css("--ink"), ink2 = css("--ink2");
+  g.font = "11px " + css("--font");
+  [["x", [1, 0, 0]], ["y", [0, 1, 0]], ["z", [0, 0, 1]]].forEach(([n, a]) => { line([[0, 0, 0], a.map(v => v * 0.6)], css("--line"), 1.5); const q = P(a.map(v => v * 0.72)); g.fillStyle = ink2; g.fillText(n, q[0] - 3, q[1] + 4); });
+  line(D.loop, css("--wire"), 2);
+  const t = D.targets[S.sel];
+  for (const m of D.methods) {
+    const pts = t.geo[m.key]; if (!pts || S.show[m.key] === false) continue;
+    line(pts, css("--s-" + m.key), 2.2);
+    const e = pts[pts.length - 1], n = Math.hypot(e[0], e[1], e[2]);
+    line([e, e.map(v => v * Math.min(3 / n, 3))], css("--s-" + m.key), 1.2, [4, 4]);
+  }
+  const mag = Math.hypot(t.t[0], t.t[1], t.t[2]), tip3 = t.t.map(v => v / mag * (0.5 + 1.2 * mag));
+  line([[0, 0, 0], tip3], ink, 1.6);
+  const a = P(tip3), o = P([0, 0, 0]), ang = Math.atan2(a[1] - o[1], a[0] - o[0]);
+  g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(a[0] - 9 * Math.cos(ang - 0.4), a[1] - 9 * Math.sin(ang - 0.4)); g.lineTo(a[0] - 9 * Math.cos(ang + 0.4), a[1] - 9 * Math.sin(ang + 0.4)); g.closePath(); g.fillStyle = ink; g.fill();
+  g.fillStyle = ink2; g.fillText("target field", a[0] + 6, a[1] - 6);
+  g.beginPath(); g.arc(o[0], o[1], 4, 0, 7); g.fillStyle = ink; g.fill(); g.fillStyle = ink2; g.fillText("A", o[0] + 7, o[1] + 12);
+  const j = P(D.junction); g.beginPath(); g.arc(j[0], j[1], 3.5, 0, 7); g.fillStyle = css("--wire"); g.fill(); g.fillStyle = ink2; g.fillText("junction", j[0] + 7, j[1] - 5);
+}
+
+const S2 = { yaw: -0.6, pitch: 0.9 };
+const PIECE_COLOR = { B1: "--s-tau", B2: "--s-tau", C1: "--s-seg", C2: "--s-grad" };
+function drawClosed() {
+  const C = D.closed; if (!C) { $("closedCard").style.display = "none"; return; }
+  const cv = $("closed"), dpr = window.devicePixelRatio || 1, w = cv.clientWidth, hgt = cv.clientHeight;
+  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(hgt * dpr); }
+  const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, hgt);
+  const cy = Math.cos(S2.yaw), sy = Math.sin(S2.yaw), cp = Math.cos(S2.pitch), sp = Math.sin(S2.pitch), sc = Math.min(w, hgt) / 4.6;
+  const P = p => { const x = cy * p[0] + sy * p[1], y = -sy * p[0] + cy * p[1], z = p[2]; return [w / 2 + sc * x, hgt / 2 - sc * (cp * z + sp * y) + sc * 0.6]; };
+  const line = (pts, color, width, dash) => { g.beginPath(); pts.forEach((p, i) => { const q = P(p); i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]); }); g.strokeStyle = color; g.lineWidth = width; g.setLineDash(dash || []); g.lineJoin = "round"; g.stroke(); g.setLineDash([]); };
+  const ink = css("--ink"), ink2 = css("--ink2");
+  g.font = "11px " + css("--font");
+  [["x", [1, 0, 0]], ["y", [0, 1, 0]], ["z", [0, 0, 1]]].forEach(([n, a]) => { line([[0, 0, 0], a.map(v => v * 0.6)], css("--line"), 1.5); const q = P(a.map(v => v * 0.72)); g.fillStyle = ink2; g.fillText(n, q[0] - 3, q[1] + 4); });
+  line(C.reference_points, css("--wire"), 1.2, [3, 4]);
+  for (const piece of C.geometry) {
+    line(piece.points, css(PIECE_COLOR[piece.name] || "--s-tau"), 2.4);
+    const q = P(piece.points[0]); g.beginPath(); g.arc(q[0], q[1], 3.5, 0, 7); g.fillStyle = ink; g.fill();
+    const m = P(piece.points[Math.floor(piece.points.length / 2)]); g.fillStyle = ink2; g.fillText(piece.name, m[0] + 7, m[1] - 6);
+  }
+  const o = P([0, 0, 0]); g.beginPath(); g.arc(o[0], o[1], 4, 0, 7); g.fillStyle = ink; g.fill(); g.fillStyle = ink2; g.fillText("A", o[0] + 7, o[1] + 12);
+}
+function drawClosedInfo() {
+  const C = D.closed; if (!C) return;
+  $("closedLegend").innerHTML = `<span><i class="swatch" style="background:var(--s-tau)"></i>B1 and B2, chart about the z axis</span><span><i class="swatch" style="background:var(--s-seg)"></i>C1, its own chart</span><span><i class="swatch" style="background:var(--s-grad)"></i>C2, its own chart</span><span><i class="ring fill" style="background:var(--ink);border-color:var(--ink)"></i>junction</span><span>dashed: reference curve</span>`;
+  let s = "<tr><th>Version</th><th class='num'>Field offset asked</th><th class='num'>Length</th><th class='num'>Max curvature</th><th class='num'>Field error</th><th>Within limits</th></tr>";
+  s += `<tr><td>Reference curve</td><td class="num">–</td><td class="num">${fmt(C.reference.length, 3)}</td><td class="num">${fmt(C.reference.max_curvature, 2)}</td><td class="num">–</td><td>yes</td></tr>`;
+  s += `<tr><td>Glued, no correction</td><td class="num">0</td><td class="num">${fmt(C.glued.length, 3)}</td><td class="num">${fmt(Math.max(...Object.values(C.glued.piece_max_curvature)), 2)}</td><td class="num">${Number(C.glued.closed_form_vs_bs).toExponential(0)}</td><td>yes</td></tr>`;
+  for (const c of C.corrections) s += `<tr><td>Field moved onto a target${C.shown && Math.abs(C.shown.offset - c.offset) < 1e-9 ? " (shown)" : ""}</td><td class="num">${fmt(c.offset, 3)}</td><td class="num">${fmt(c.length, 3)}</td><td class="num">${fmt(c.max_curvature, 2)}</td><td class="num">${c.error_extrap == null ? "–" : Number(c.error_extrap).toExponential(0)}</td><td>${c.solved && c.max_curvature <= D.limits.kappa_max ? "yes" : "no"}</td></tr>`;
+  $("closedTable").innerHTML = s;
+}
+
+function drawCopper() {
+  const rows = D.copper; if (!rows) { $("copperCard").style.display = "none"; return; }
+  let s = "<tr><th>Target</th><th>Method</th><th>Wire lengths by run</th><th class='num'>Arc length</th><th class='num'>Best over arc</th></tr>";
+  for (const r of rows) {
+    const ok = r.lengths.filter(v => v != null), best = ok.length ? Math.min(...ok) : null;
+    const cells = r.lengths.map((v, i) => v == null ? "not solved" : (r.first[i] != null && Math.abs(r.first[i] - v) > 1e-9 ? fmt(r.first[i]) + " then " + fmt(v) : fmt(v))).join("; ");
+    s += `<tr><td>${r.angle} rad arc</td><td>${r.method}</td><td>${cells}</td><td class="num">${fmt(r.arc_length)}</td><td class="num">${best == null ? "–" : fmt(best / r.arc_length) + "×"}</td></tr>`;
+  }
+  $("copper").innerHTML = s;
+}
+
+function drawRob() {
+  const R = D.robustness; if (!R || !R.validity) { $("robCard").style.display = "none"; return; }
+  const pct = v => Math.round(v * 100) + "%";
+  let s = "<tr><th>Wire family</th><th class='num'>Distance floor</th><th class='num'>Bend limit</th><th class='num'>Target moved by</th><th class='num'>Linear connection</th><th class='num'>Tangent-continuous</th></tr>";
+  for (const r of R.validity) s += `<tr><td>${r.family}</td><td class="num">${r.R_min}</td><td class="num">${r.kappa_max}</td><td class="num">${fmt(r.shift)}</td><td class="num">${pct(r.order2)}</td><td class="num">${pct(r.order3)}</td></tr>`;
+  $("rob").innerHTML = s;
+  const g = R.sampling;
+  if (g) $("robNote").textContent = `Sampling gap: of ${g.n} designs the planner accepted at 24 samples per interval, ${g.over_limit_at_fine} exceed the bend limit when sampled at 1000 (worst curvature ${fmt(g.worst_fine)}, limit ${D.limits.kappa_max}). The final check now uses 200 samples.`;
+}
+
+function drawFlat() {
+  const F = D.flat_search; if (!F) { $("flatCard").style.display = "none"; return; }
+  const names = { full: "The open problem (all three rows)", leaf: "Control: two rows, solution known", planted: "Control: planted solution" };
+  const degs = [...new Set(F.map(r => r.degree))].sort((a, b) => a - b);
+  let s = "<tr><th>Problem</th>" + degs.map(d => `<th class="num">Degree ${d}</th>`).join("") + "<th class='num'>Second over first singular value, last degree</th></tr>";
+  for (const k of ["full", "leaf", "planted"]) {
+    const g = F.filter(r => r.problem === k);
+    s += `<tr><td>${names[k]}</td>` + degs.map(d => { const r = g.find(r => r.degree === d); return `<td class="num">${r ? Number(r.rms_minor).toExponential(1) : "–"}</td>`; }).join("") +
+      `<td class="num">${Number(g[g.length - 1].s2_over_s1).toExponential(1)}</td></tr>`;
+  }
+  $("flat").innerHTML = s;
+}
+
+const S3 = { yaw: -0.6, pitch: 0.35, i: 0 };
+const PIECE_TOKENS = ["--s-tau", "--s-seg", "--s-grad", "--s-multi"];
+function drawChain() {
+  const C = D.chain; if (!C || !C.designs.length) { $("chainCard").style.display = "none"; return; }
+  const x = C.designs[S3.i];
+  $("chainTitle").textContent = `Chained designs: ${x.label} (${S3.i + 1} of ${C.designs.length})`;
+  const cv = $("chainView"), dpr = window.devicePixelRatio || 1, w = cv.clientWidth, hgt = cv.clientHeight;
+  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(hgt * dpr); }
+  const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, hgt);
+  const cy = Math.cos(S3.yaw), sy = Math.sin(S3.yaw), cp = Math.cos(S3.pitch), sp = Math.sin(S3.pitch), sc = Math.min(w, hgt) / 5.4;
+  const P = p => { const a = cy * p[0] + sy * p[1], b = -sy * p[0] + cy * p[1], z = p[2]; return [w / 2 + sc * a, hgt / 2 - sc * (cp * z + sp * b)]; };
+  const line = (pts, color, width, dash) => { g.beginPath(); pts.forEach((p, i) => { const q = P(p); i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]); }); g.strokeStyle = color; g.lineWidth = width; g.setLineDash(dash || []); g.lineJoin = "round"; g.stroke(); g.setLineDash([]); };
+  const ink = css("--ink"), ink2 = css("--ink2");
+  g.font = "11px " + css("--font");
+  [["x", [1, 0, 0]], ["y", [0, 1, 0]], ["z", [0, 0, 1]]].forEach(([n, a]) => { line([[0, 0, 0], a.map(v => v * 0.6)], css("--line"), 1.5); const q = P(a.map(v => v * 0.72)); g.fillStyle = ink2; g.fillText(n, q[0] - 3, q[1] + 4); });
+  line(D.loop, css("--wire"), 2);
+  x.pieces.forEach((pc, k) => {
+    line(pc.points, css(PIECE_TOKENS[k % 4]), 2.4);
+    if (k > 0) { const q = P(pc.points[0]); g.beginPath(); g.arc(q[0], q[1], 4, 0, 7); g.fillStyle = ink; g.fill(); }
+  });
+  const last = x.pieces[x.pieces.length - 1].points, e = last[last.length - 1], n = Math.hypot(e[0], e[1], e[2]);
+  line([e, e.map(v => v * 3 / n)], ink2, 1.2, [4, 4]);
+  const t = x.target, mag = Math.hypot(t[0], t[1], t[2]), tip3 = t.map(v => v / mag * (0.5 + 1.2 * mag));
+  line([[0, 0, 0], tip3], ink, 1.6);
+  const a = P(tip3); g.fillStyle = ink2; g.fillText("target field", a[0] + 6, a[1] - 6);
+  const o = P([0, 0, 0]); g.beginPath(); g.arc(o[0], o[1], 4, 0, 7); g.fillStyle = ink; g.fill(); g.fillStyle = ink2; g.fillText("A", o[0] + 7, o[1] + 12);
+  $("chainLegend").innerHTML = x.pieces.map((pc, k) => `<span><i class="swatch" style="background:var(${PIECE_TOKENS[k % 4]})"></i>piece ${k + 1}</span>`).join("") + `<span><i class="ring fill" style="background:var(--ink);border-color:var(--ink)"></i>junction</span><span>dashed: radial lead</span>`;
+  $("chainTable").innerHTML = "<tr><th>Pieces</th><th class='num'>Time (s)</th><th class='num'>Length</th><th class='num'>Max curvature</th><th class='num'>Distance from A</th><th class='num'>Field error</th></tr>" +
+    `<tr><td>${x.n_pieces}</td><td class="num">${fmt(x.seconds, 1)}</td><td class="num">${fmt(x.length)}</td><td class="num">${fmt(x.kmax, 1)}</td><td class="num">${fmt(x.rmin)} to ${fmt(x.rmax)}</td><td class="num">${Number(x.err).toExponential(0)}</td></tr>`;
+  const s = C.summary;
+  $("chainNote").textContent = "The target here is the one a single branch found hard: a field opposing the loop's own. " +
+    "On the hardest single target, " + Object.keys(s).map(k => `${k === "chained" ? "with chart switching" : "without switching"} ${s[k].solved} of ${s[k].total} seeds solved`).join(" and ") + ". Designs labelled by target come from the 120-target run, most opposed to the loop first" +
+    ". Each colour is a piece in its own chart. Drag to rotate.";
+}
+
+const S4 = { yaw: -0.6, pitch: 0.5, i: 0 };
+function drawSearch() {
+  const C = D.closed_search; if (!C || !C.designs.length) { $("searchCard").style.display = "none"; return; }
+  const x = C.designs[S4.i];
+  $("searchTitle").textContent = `Closed coils found by search: ${x.label} (${S4.i + 1} of ${C.designs.length})`;
+  const cv = $("searchView"), dpr = window.devicePixelRatio || 1, w = cv.clientWidth, hgt = cv.clientHeight;
+  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(hgt * dpr); }
+  const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, hgt);
+  const cy = Math.cos(S4.yaw), sy = Math.sin(S4.yaw), cp = Math.cos(S4.pitch), sp = Math.sin(S4.pitch), sc = Math.min(w, hgt) / (2.5 * Math.max(x.rmax, 1.5));
+  const P = p => { const a = cy * p[0] + sy * p[1], b = -sy * p[0] + cy * p[1], z = p[2]; return [w / 2 + sc * a, hgt / 2 - sc * (cp * z + sp * b)]; };
+  const line = (pts, color, width, dash) => { g.beginPath(); pts.forEach((p, i) => { const q = P(p); i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]); }); g.strokeStyle = color; g.lineWidth = width; g.setLineDash(dash || []); g.lineJoin = "round"; g.stroke(); g.setLineDash([]); };
+  const ink = css("--ink"), ink2 = css("--ink2");
+  g.font = "11px " + css("--font");
+  x.before.forEach(q => line(q, css("--wire"), 1.2, [4, 4]));
+  x.pieces.forEach((pc, k) => {
+    line(pc.points, css(PIECE_TOKENS[k % 4]), 2.4);
+    const q = P(pc.points[0]); g.beginPath(); g.arc(q[0], q[1], k ? 3.5 : 5.5, 0, 7); g.fillStyle = ink; g.fill();
+  });
+  const s0 = P(x.start); g.fillStyle = ink2; g.fillText("start and end", s0[0] + 8, s0[1] - 8);
+  const t = x.target, mag = Math.hypot(t[0], t[1], t[2]), tip3 = t.map(v => v / mag * x.radius * 0.8);
+  line([[0, 0, 0], tip3], ink, 1.6);
+  const a = P(tip3); g.fillStyle = ink2; g.fillText("target field", a[0] + 6, a[1] - 6);
+  const o = P([0, 0, 0]); g.beginPath(); g.arc(o[0], o[1], 4, 0, 7); g.fillStyle = ink; g.fill(); g.fillStyle = ink2; g.fillText("A", o[0] + 7, o[1] + 12);
+  $("searchLegend").innerHTML = `<span>each colour change is a new chart (${x.n_pieces} pieces)</span><span><i class="ring fill" style="background:var(--ink);border-color:var(--ink)"></i>junction</span><span>dashed: the chain as the search left it, before closing</span>`;
+  $("searchTable").innerHTML = "<tr><th>Pieces</th><th class='num'>Time (s)</th><th class='num'>Length</th><th class='num'>Circle with the same field strength</th><th class='num'>Max curvature</th><th class='num'>Distance from A</th><th class='num'>Gap before closing</th><th class='num'>Gap after</th><th class='num'>Field error</th></tr>" +
+    `<tr><td>${x.n_pieces}</td><td class="num">${fmt(x.seconds, 1)}</td><td class="num">${fmt(x.length)}</td><td class="num">${fmt(x.circle)}</td><td class="num">${fmt(x.kmax, 1)}</td><td class="num">${fmt(x.rmin)} to ${fmt(x.rmax)}</td><td class="num">${fmt(x.start_gaps[1])}</td><td class="num">${Number(x.gap).toExponential(0)}</td><td class="num">${Number(x.err).toExponential(0)}</td></tr>`;
+  $("searchNote").textContent = `The task: a wire that starts at a given point and direction, returns to them, and produces a prescribed field at A. ` +
+    `${C.solved} of ${C.total} tasks solved within ${C.budget} s (median ${fmt(C.median_seconds, 1)} s), with a median of ${fmt(C.median_pieces, 0)} pieces. ` +
+    `No chart can hold more than a quarter turn about A, so a closed coil always needs several. Median length is ${fmt(C.median_length_ratio)} times the circle that gives the same field strength (worst ${fmt(C.max_length_ratio)}). ` +
+    `Largest field error ${Number(C.worst_error).toExponential(0)}, largest closing gap ${Number(C.worst_gap).toExponential(0)}. Drag to rotate.`;
+}
+
+const S5 = { yaw: -0.6, pitch: 0.5, i: 0 };
+function drawLength() {
+  const L = D.length; if (!L || !L.designs || !L.designs.length) { $("lengthCard").style.display = "none"; return; }
+  const x = L.designs[S5.i];
+  $("lengthTitle").textContent = `Shortening finished designs: ${x.label} (${S5.i + 1} of ${L.designs.length})`;
+  const cv = $("lengthView"), dpr = window.devicePixelRatio || 1, w = cv.clientWidth, hgt = cv.clientHeight;
+  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(hgt * dpr); }
+  const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, hgt);
+  const cy = Math.cos(S5.yaw), sy = Math.sin(S5.yaw), cp = Math.cos(S5.pitch), sp = Math.sin(S5.pitch), sc = Math.min(w, hgt) / (2.5 * Math.max(x.rmax, 1.5));
+  const P = p => { const a = cy * p[0] + sy * p[1], b = -sy * p[0] + cy * p[1], z = p[2]; return [w / 2 + sc * a, hgt / 2 - sc * (cp * z + sp * b)]; };
+  const line = (pts, color, width, dash) => { g.beginPath(); pts.forEach((p, i) => { const q = P(p); i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]); }); g.strokeStyle = color; g.lineWidth = width; g.setLineDash(dash || []); g.lineJoin = "round"; g.stroke(); g.setLineDash([]); };
+  const ink = css("--ink"), ink2 = css("--ink2");
+  g.font = "11px " + css("--font");
+  if (x.kind === "open") line(D.loop, css("--wire"), 2);
+  x.before.forEach(q => line(q, ink2, 1.2, [4, 4]));
+  x.pieces.forEach((pc, k) => {
+    line(pc.points, css(PIECE_TOKENS[k % 4]), 2.4);
+    if (k > 0 || x.kind === "closed") { const q = P(pc.points[0]); g.beginPath(); g.arc(q[0], q[1], 3.5, 0, 7); g.fillStyle = ink; g.fill(); }
+  });
+  const o = P([0, 0, 0]); g.beginPath(); g.arc(o[0], o[1], 4, 0, 7); g.fillStyle = ink; g.fill(); g.fillStyle = ink2; g.fillText("A", o[0] + 7, o[1] + 12);
+  $("lengthLegend").innerHTML = `<span>solid, coloured by chart: after shortening</span><span>dashed: before</span><span><i class="ring fill" style="background:var(--ink);border-color:var(--ink)"></i>junction</span>` + (x.kind === "open" ? `<span><i class="swatch" style="background:var(--wire)"></i>loop</span>` : "");
+  $("lengthTable").innerHTML = `<tr><th>Pieces</th><th class='num'>Length before</th><th class='num'>Length after</th><th class='num'>${x.kind === "closed" ? "Circle with the same field strength" : "Gradient spline optimisation, same target"}</th><th class='num'>Max curvature</th><th class='num'>Field error</th></tr>` +
+    `<tr><td>${x.n_pieces}</td><td class="num">${fmt(x.before_length)}</td><td class="num">${fmt(x.length)}</td><td class="num">${x.reference == null ? "–" : fmt(x.reference)}</td><td class="num">${fmt(x.kmax, 1)}</td><td class="num">${Number(x.err).toExponential(0)}</td></tr>`;
+  let s = "<tr><th>Set</th><th class='num'>Designs shortened</th><th class='num'>Median length before</th><th class='num'>Median length after</th><th>Reference</th></tr>";
+  const C = L.closed, O = L.open;
+  if (C) s += `<tr><td>Closed coils (length as a multiple of the circle with the same field strength)</td><td class="num">${C.shortened} of ${C.planned}</td><td class="num">${fmt(C.ratio_before)}</td><td class="num">${fmt(C.ratio_after)}</td><td>circle = 1; proven lower bound ${fmt(C.ratio_after / C.bound_ratio_after)}</td></tr>`;
+  if (O) s += `<tr><td>Open designs, all shortened</td><td class="num">${O.shortened} of ${O.planned}</td><td class="num">${fmt(O.before)}</td><td class="num">${fmt(O.after)}</td><td>${O.still_fair} of ${O.shortened} still meet the common requirements</td></tr>` +
+    `<tr><td>Open designs also solved by gradient spline optimisation</td><td class="num">${O.common}</td><td class="num">${fmt(O.common_before)}</td><td class="num">${fmt(O.common_after)}</td><td>gradient median ${fmt(O.common_gradient)}; chained shorter on ${O.shorter_than_gradient} of ${O.common}</td></tr>`;
+  $("lengthSummary").innerHTML = s;
+  $("lengthNote").textContent = `A finished design is shortened by a solve that keeps the field, the junctions, the ends and the limits, for up to ${L.shorten_seconds} s per design. Drag the view to rotate.`;
+  if (L.arcs) {
+    const list = v => v.length ? v.map(z => fmt(z)).join(", ") : "none solved";
+    let a = "<tr><th>Problem</th><th class='num'>Arc length</th><th>Chained, as planned</th><th>Chained, shortened</th><th>Single branch with shrinking bound (Phase 2)</th><th>Straight segments</th><th>Gradient spline</th></tr>";
+    for (const r of L.arcs) a += `<tr><td>${r.angle} rad, distance floor ${r.floor}</td><td class="num">${fmt(r.arc)}</td><td>${list(r.before)}</td><td>${list(r.after)}</td><td>${list(r.phase2)}</td><td>${r.floor === 0.5 ? list(r.segments) : "not run"}</td><td>${r.floor === 0.5 ? list(r.gradient) : "not run"}</td></tr>`;
+    $("lengthArcs").innerHTML = a;
+  }
+}
+
+function drawFair() {
+  const F = D.fair; if (!F) { $("fairCard").style.display = "none"; return; }
+  let s = "<tr><th>Method</th><th class='num'>Solved before</th><th class='num'>Solved under common requirements</th><th class='num'>Median time (s)</th><th class='num'>Median length</th><th>Candidates rejected, by reason</th></tr>";
+  for (const r of F) s += `<tr><td>${r.method}</td><td class="num">${r.before} of ${r.total}</td><td class="num">${r.after} of ${r.total}</td><td class="num">${fmt(r.seconds, 1)}</td><td class="num">${fmt(r.length)}</td><td>${Object.entries(r.rejected).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(", ") || "none"}</td></tr>`;
+  $("fair").innerHTML = s;
+}
+
+function drawJunction() {
+  const J = D.junctions; if (!J) { $("junctionCard").style.display = "none"; return; }
+  const pct = v => v == null ? "–" : Math.round(v * 100) + "%";
+  $("junctionNote").textContent = `At the end of each of ${J.n} branches the wire is continued in another chart, with position and tangent kept continuous. A continuation counts if it stays within the planner's growth limits. Turning back means crossing back over the old chart's planning coordinate, which no single chart can do. Choosing a chart takes ${fmt(J.choose_ms, 1)} ms.`;
+  const names = { scored: "Chart chosen by score", random: "Any valid chart", same: "No junction (same chart)" };
+  let s = "<tr><th>Continuation</th><th class='num'>A first step</th><th class='num'>A four-step continuation</th><th class='num'>Turned back</th>" +
+    J.bands.map(b => `<th class="num">Four steps, ends ${b.lo} to ${b.hi >= 9 ? "∞" : b.hi} from A</th>`).join("") + "</tr>";
+  for (const k of ["scored", "random", "same"]) {
+    const m = J.methods[k];
+    s += `<tr><td>${names[k]}</td><td class="num">${pct(m.first / J.n)}</td><td class="num">${pct(m.walk / J.n)}</td><td class="num">${pct(m.turn / J.n)}</td>` +
+      J.bands.map(b => `<td class="num">${pct(b[k].walk)} of ${b.n}</td>`).join("") + "</tr>";
+  }
+  $("junction").innerHTML = s;
+}
+
+function drawTables() {
+  $("miles").innerHTML = "<tr><th>Id</th><th>Topic</th><th>Status</th></tr>" + D.milestones.map(m => {
+    const cls = /^done/.test(m.status) ? "done" : /^next/.test(m.status) ? "next" : "";
+    return `<tr><td class="mono">${m.id}</td><td>${m.topic}</td><td><span class="pill ${cls}"><i class="dot"></i>${m.status}</span></td></tr>`;
+  }).join("");
+  $("all").innerHTML = "<tr><th class='num'>Target</th><th>Field</th><th class='num'>Magnitude</th>" + D.methods.map(m => `<th>${m.name}</th>`).join("") + "</tr>" +
+    D.targets.map(t => `<tr><td class="num">${t.idx}</td><td class="mono">${vec(t.t)}</td><td class="num">${t.mag.toFixed(2)}</td>` +
+      D.methods.map(m => { const q = t.res[m.key]; return `<td>${q ? (q.solved ? "solved, " + fmt(q.seconds, 1) + " s, length " + fmt(q.length) : "not solved") : "–"}</td>`; }).join("") + "</tr>").join("");
+}
+
+function redraw() { drawTiles(); drawMethodButtons(); drawReach(); drawBars(); drawGeoButtons(); drawMetrics(); drawView(); drawClosed(); drawClosedInfo(); drawCopper(); drawRob(); drawFair(); drawChain(); drawSearch(); drawLength(); drawJunction(); drawFlat(); drawTables(); }
+function attachDrag(cv, st, draw) {
+  let drag = null;
+  cv.addEventListener("pointerdown", e => { drag = [e.clientX, e.clientY, st.yaw, st.pitch]; cv.setPointerCapture(e.pointerId); });
+  cv.addEventListener("pointermove", e => { if (!drag) return; st.yaw = drag[2] + (e.clientX - drag[0]) * 0.01; st.pitch = Math.max(-1.5, Math.min(1.5, drag[3] + (e.clientY - drag[1]) * 0.01)); draw(); });
+  cv.addEventListener("pointerup", () => drag = null);
+  cv.addEventListener("pointercancel", () => drag = null);
+}
+
+function start(data) {
+  D = data;
+  $("asof").textContent = `Results as of ${D.asof}. Limits: distance from A at least ${D.limits.R_min}, curvature at most ${D.limits.kappa_max}, ${D.limits.budget} s per target.`;
+  const first = D.targets.findIndex(t => Object.keys(t.geo).length >= 3);
+  S.sel = first >= 0 ? first : 0;
+  for (const k in D.targets[S.sel].geo) S.show[k] = true;
+  redraw();
+  attachDrag($("view"), S, drawView);
+  attachDrag($("closed"), S2, drawClosed);
+  attachDrag($("chainView"), S3, drawChain);
+  attachDrag($("searchView"), S4, drawSearch);
+  const nSearch = D.closed_search ? D.closed_search.designs.length : 0;
+  $("searchPrev").addEventListener("click", () => { if (nSearch) { S4.i = (S4.i + nSearch - 1) % nSearch; drawSearch(); } });
+  $("searchNext").addEventListener("click", () => { if (nSearch) { S4.i = (S4.i + 1) % nSearch; drawSearch(); } });
+  attachDrag($("lengthView"), S5, drawLength);
+  const nLen = D.length && D.length.designs ? D.length.designs.length : 0;
+  $("lengthPrev").addEventListener("click", () => { if (nLen) { S5.i = (S5.i + nLen - 1) % nLen; drawLength(); } });
+  $("lengthNext").addEventListener("click", () => { if (nLen) { S5.i = (S5.i + 1) % nLen; drawLength(); } });
+  const nChain = D.chain ? D.chain.designs.length : 0;
+  $("chainPrev").addEventListener("click", () => { if (nChain) { S3.i = (S3.i + nChain - 1) % nChain; drawChain(); } });
+  $("chainNext").addEventListener("click", () => { if (nChain) { S3.i = (S3.i + 1) % nChain; drawChain(); } });
+  $("prev").addEventListener("click", () => select(S.sel - 1));
+  $("next").addEventListener("click", () => select(S.sel + 1));
+  $("reset").addEventListener("click", () => { S.yaw = -0.6; S.pitch = 0.35; drawView(); });
+  addEventListener("resize", () => { drawView(); drawClosed(); });
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", redraw);
+  new MutationObserver(redraw).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+}
+
+fetch("data.json").then(r => { if (!r.ok) throw new Error("data.json: " + r.status); return r.json(); }).then(start)
+  .catch(e => { $("asof").textContent = "Could not load the results file."; $("err").textContent = String(e); });
+</script>
+</body>
+</html>
