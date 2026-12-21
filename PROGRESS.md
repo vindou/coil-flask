@@ -1047,8 +1047,8 @@ The review's claims are treated as conjectures until reproduced here.
 | Q3 | A length-optimised gradient baseline | done (gap falls from 40% to about 10%; chained shorter on 48 to 59 of 83) |
 | Q4 | Certified geometry and a valid lead | done (limits certified on all planned designs; a real bend in the lead changes reach to 73 and 85 of 120) |
 | Q5 | Clutter | done (negative: gradient 40 of 40 at every level; chained 30, 33, 25, 23) |
-| Q6 | Hybrid | next |
-| Q7 | Reproducibility | todo |
+| Q6 | Hybrid | done (66 of 120; longer wire than both parents; planner-form designs on 18 targets the planner misses) |
+| Q7 | Reproducibility | next |
 
 ## Q0 The axial identity — done
 
@@ -1214,6 +1214,37 @@ Code: `experiments/q5_clutter.py` (`make_env`, `balls_ok`, `chained_one`, `gradi
 
 **Answer to the review's suggestion.** In this family of environments sampling does not pay. The balls are convex and scattered; they do not form the narrow passages or dead ends that trap a local optimiser, and the task has no goal position, only a field to make, so there is always a free pocket in which a spline can be bent to the field. The gradient method with random restarts is itself a sampling method over starts. The suggestion may still hold for environments with real traps (walls with gaps, enclosures) or with a required exit; those were not tried.
 
-## Q6 — next
+## Q6 Hybrid — done (works on 66 of 120; dominated by both parents on length; extends planner-form designs to 18 more targets)
 
-Plan: hybrid. Global stage: the gradient method's wire (it has the reach). Conversion: cut the wire where a chart's tau turns back or |P| grows, fit tau-gauge pieces through junctions (charts chosen by the P0 score), restore field and continuity by multiple shooting, then shorten. Measure on the 120 targets and the cluttered set: how many gradient designs convert, the length after shortening against both parents, and time.
+Code: `src/coilflat/convert.py` (`curve_to_pieces`); `experiments/q6_hybrid.py`; tests `tests/test_convert.py` (2 new, 57 pass); results `experiments/results/q6_hybrid.json`; figure `experiments/figures/hybrid.png`; new table in the artifact. An experiment, not a change to the main line.
+
+**Pipeline.** (1) Gradient spline optimisation finds a wire in world coordinates (P3), refitted as a smooth spline. (2) The curve is cut into tau-gauge pieces: at each cut, among about 30 candidate charts (axes through the curve's own points ahead, and random ones), take the one that holds the longest stretch with z > 0, |P| at most 2 and tau advancing at a healthy rate; fit 24 constant-P'' edges to the stretch. (3) Multiple shooting (`multishoot.Problem.solve`) makes junctions continuous and the field exact. (4) `multishoot.shorten` under the common requirements. The review's "analytical steering" has no role here: conversion needs pieces that follow a given curve between given states, which Q1 showed steering cannot do; the fit plus multiple shooting does that job.
+
+**Failed fits, in order (checked on 6 gradient designs).**
+1. Hermite interpolation of knot values and slopes at 6 knots: pieces 0.4 to 2 from the curve; restore failed on 5 of 6.
+2. Least squares on positions with constant P'' per edge (10 edges): within 0.03 of the curve, but curvature 17 to 56 where the curve has 3 to 8; restore converged to wires over the bend limit.
+3. Each edge's P'' taken from the curve's own slopes (24 edges): bending reproduced, but stretches that ran up to where the chart's tau turns back gave |P| of 1e12. Requiring tau merely to be monotone is not enough.
+4. Cutting a stretch where tau's step falls below a quarter of its median step, and rejecting charts whose tau is nearly stationary at the start: all 6 convert, restore in 4 iterations, length unchanged to 1%.
+
+**Result, free space (checked numerically; 120 targets; fields by Biot-Savart at two resolutions, worst 2.5e-7 raw, 2.0e-9 extrapolated).**
+
+| Stage | Targets remaining |
+| --- | --- |
+| Gradient method finds a wire | 120 |
+| Refitted as a smooth spline that passes the requirements | 113 |
+| Cut into tau-gauge pieces (1 to 3 pieces, median 2) | 113 |
+| Field and junctions restored within the limits | 69 |
+| Passes the common requirements | 66 |
+
+- The loss is at the restore: of 44 failures, 33 ran out of 20 s, 9 converged to a wire outside the limits, 2 stalled. Fit error is small (median 0.009 from the curve), so this is the multiple-shooting problem with about 50 edges being slow or tight, not a bad conversion.
+- Length, on the 46 targets all three solve: hybrid 2.01, gradient wire shortened directly as a spline (Q3) 1.90, chained planner shortened 1.63. Against the spline the hybrid is shorter by more than 5% on 15 targets and longer on 34 (of 66); against the chained planner 7 and 32 (of 46). Median length along the pipeline: 2.46 as found, 2.54 converted, 2.13 shortened.
+- Time: gradient 1.4 s, conversion and restore 1.3 s, shortening 34 s (median).
+- What it adds: planner-form (tau-gauge) designs for 18 of the 25 targets the chained planner with steering does not solve. Chained planner or hybrid together: 113 of 120.
+
+**Result, clutter (Q5 environments, 40 targets each).** 16 balls: hybrid 23 (chained planner 25, gradient 40), 7 of them not solved by the chained planner. 32 balls: hybrid 14 (chained 23, gradient 40), 7 not solved by the chained planner. The same loss at the restore (24 and 16 of 36 and 37 converted).
+
+**Verdict.** The review's hybrid can be built and it runs, but as measured it is dominated: the gradient method alone has more reach (120 against 66) and, shortened in its own representation, shorter wire; the chained planner has shorter wire still where it works. Shortening in the tau gauge is not better than shortening the spline: both are local and start from the same shape. Its use is narrow: when a design is wanted in planner form (exact field by construction, certified checks on cubic P) for a target the planner cannot reach. Improving the restore (fewer edges, the bend and clearance inside it) was not attempted.
+
+## Q7 — next
+
+Plan: README (what the project is, the headline numbers and the command that reproduces each), dependency specification, a GitHub Actions workflow running the tests on push, and a check that a fresh clone passes.

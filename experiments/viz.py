@@ -378,6 +378,39 @@ def clutter_results():
     return dict(rows=rows, levels=levels, balls=balls, examples=ex)
 
 
+def hybrid_results():
+    """Q6: gradient search, conversion to tau-gauge pieces, restore, shorten."""
+    d = load("q6_hybrid.json")
+    if not d or "free" not in d:
+        return None
+    F = d["free"]
+    H = {r["idx"]: r for r in F if r.get("length") is not None}
+    q3d = load("q3_length.json") or {}
+    G = {r["idx"]: r for r in q3d.get("gradient", []) if r.get("shortened")}
+    C = {r["idx"]: r for r in q3d.get("chained", []) if r.get("shortened")}
+    q2 = {r["idx"]: r for r in (load("q2_steer.json") or {}).get("steer+shoot", [])}
+    k3 = sorted(set(H) & set(G) & set(C))
+    out = dict(total=len(F), stages=[dict(name=n, count=sum(bool(r.get(key)) for r in F)) for n, key in
+                                    (("Gradient method finds a wire", "gradient_solved"), ("Refitted as a smooth spline", "refit"),
+                                     ("Cut into tau-gauge pieces", "converted"), ("Field and junctions restored", "restored"),
+                                     ("Passes the common requirements", "valid"))],
+               final=len(H), beyond_chained=sum(1 for i in H if not q2.get(i, {}).get("solved")),
+               chained_unsolved=sum(1 for r in q2.values() if not r["solved"]),
+               common=len(k3), hybrid=round(float(np.median([H[i]["length"] for i in k3])), 2),
+               spline=round(float(np.median([G[i]["after"]["length"] for i in k3])), 2),
+               chained=round(float(np.median([C[i]["after"]["length"] for i in k3])), 2),
+               points=[dict(idx=i, h=round(H[i]["length"], 3), g=round(G[i]["after"]["length"], 3) if i in G else None,
+                            c=round(C[i]["after"]["length"], 3) if i in C else None) for i in sorted(H)], clutter=[])
+    q5d = load("q5_clutter.json") or {}
+    for lv in sorted({r["level"] for r in d.get("clutter", [])}):
+        R = [r for r in d["clutter"] if r["level"] == lv]
+        Hc = {r["idx"] for r in R if r.get("length") is not None}
+        ch = {r["idx"] for r in q5d.get("chained", []) if r["level"] == lv and r["solved"]}
+        out["clutter"].append(dict(level=lv, balls=len(R[0]["balls"]), total=len(R), gradient=sum(r["gradient_solved"] for r in R),
+                                   hybrid=len(Hc), chained=len(ch), beyond_chained=len(Hc - ch)))
+    return out
+
+
 def fair_rows():
     """P3: each method without and with the common requirements."""
     rows = []
@@ -509,6 +542,7 @@ def gather():
         length_fair=length_fair(),
         certify=certify_results(),
         clutter=clutter_results(),
+        hybrid=hybrid_results(),
         fair=fair_rows(),
         robustness=dict(validity=(load("n7_robustness_1.json") or {}).get("validity"),
                         sampling=(load("n7_robustness_2.json") or {}).get("sampling_gap")),
@@ -980,6 +1014,43 @@ def figures(d=None):
             ax.set_title(f"{key}, target {e['idx']}, {CL['balls'][lv]} balls: length {e['length']}", fontsize=8, color=INK)
         fig.tight_layout()
         fig.savefig(os.path.join(FIG, "clutter.png"))
+        plt.close(fig)
+
+    # 17. hybrid
+    HY = d.get("hybrid")
+    if HY:
+        fig, axs = plt.subplots(1, 2, figsize=(11.0, 3.8), gridspec_kw=dict(width_ratios=[1.2, 1]))
+        ax = axs[0]
+        names = [s["name"] for s in HY["stages"]]
+        vals = [s["count"] for s in HY["stages"]]
+        ax.barh(range(len(vals)), vals, color=SERIES["chain"], height=0.6)
+        for j, v in enumerate(vals):
+            ax.text(v + 1.5, j, str(v), va="center", fontsize=8, color=INK)
+        ax.set_yticks(range(len(vals)))
+        ax.set_yticklabels(names, fontsize=8)
+        ax.invert_yaxis()
+        ax.set_xlim(0, HY["total"] + 12)
+        ax.set_xlabel(f"targets, of {HY['total']}")
+        ax.set_title("Hybrid pipeline: how many designs survive each stage", fontsize=9, color=INK)
+        ax = axs[1]
+        pg = [(q["g"], q["h"]) for q in HY["points"] if q["g"]]
+        pc = [(q["c"], q["h"]) for q in HY["points"] if q["c"]]
+        hi = max(max(max(a) for a in pg), max(max(a) for a in pc)) * 1.05
+        ax.plot([0, hi], [0, hi], color=INK2, linewidth=0.8, linestyle="--")
+        ax.scatter(*zip(*pg), s=16, color=SERIES["grad"], label="against the gradient wire shortened as a spline")
+        ax.scatter(*zip(*pc), s=16, color=SERIES["chain"], label="against the chained planner's wire, shortened")
+        ax.set_xlim(0, hi); ax.set_ylim(0, hi)
+        ax.set_xlabel("length, parent method")
+        ax.set_ylabel("length, hybrid")
+        ax.legend(frameon=False, fontsize=7, loc="upper left")
+        ax.set_title("Above the line: the hybrid's wire is longer", fontsize=9, color=INK)
+        for ax in axs:
+            ax.grid(True, color=GRID, linewidth=0.6)
+            ax.set_axisbelow(True)
+            for s_ in ("top", "right"):
+                ax.spines[s_].set_visible(False)
+        fig.tight_layout()
+        fig.savefig(os.path.join(FIG, "hybrid.png"))
         plt.close(fig)
 
     # 10. fair comparison

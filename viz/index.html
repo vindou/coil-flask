@@ -205,6 +205,12 @@ details summary { cursor: pointer; font-weight: 500; }
     <div class="scroll"><table id="clutterTable"></table></div>
   </section>
 
+  <section class="card" id="hybridCard">
+    <h2>Hybrid: gradient search, then conversion to planner pieces</h2>
+    <p class="sub" id="hybridNote"></p>
+    <div class="scroll"><table id="hybridTable"></table></div>
+  </section>
+
   <section class="card" id="steerCard">
     <h2>Linear steering: a connection with an exact field from two linear solves</h2>
     <p class="sub" id="steerNote"></p>
@@ -592,6 +598,15 @@ function drawClutter() {
   $("clutterTable").innerHTML = s;
 }
 
+function drawHybrid() {
+  const H = D.hybrid; if (!H) { $("hybridCard").style.display = "none"; return; }
+  $("hybridNote").textContent = `The gradient method's wire is cut into planner pieces, made exact again, and shortened. ${H.final} of ${H.total} targets come through. ` +
+    `On the ${H.common} targets all three solve, median length is ${fmt(H.hybrid)} for the hybrid, ${fmt(H.spline)} for the gradient wire shortened directly, and ${fmt(H.chained)} for the chained planner. ` +
+    `The hybrid gives planner-form designs on ${H.beyond_chained} of the ${H.chained_unsolved} targets the chained planner cannot solve.` +
+    (H.clutter.length ? " With obstacles: " + H.clutter.map(c => `${c.balls} balls, hybrid ${c.hybrid} of ${c.total} (chained planner ${c.chained}, gradient ${c.gradient})`).join("; ") + "." : "");
+  $("hybridTable").innerHTML = "<tr><th>Stage</th><th class='num'>Targets remaining</th></tr>" + H.stages.map(s => `<tr><td>${s.name}</td><td class="num">${s.count}</td></tr>`).join("");
+}
+
 function drawSteer() {
   const T = D.steer; if (!T) { $("steerCard").style.display = "none"; return; }
   $("steerNote").textContent = `Each of ${T.n} random pieces of wire gives a start state and a field it is known to produce. The connection is asked for that field changed by the amount shown (a typical piece's field is 0.5). The field comes out exact every time; the table shows how often the wire also stays within the distance and bend limits.`;
@@ -634,7 +649,7 @@ function drawTables() {
       D.methods.map(m => { const q = t.res[m.key]; return `<td>${q ? (q.solved ? "solved, " + fmt(q.seconds, 1) + " s, length " + fmt(q.length) : "not solved") : "–"}</td>`; }).join("") + "</tr>").join("");
 }
 
-function redraw() { drawTiles(); drawMethodButtons(); drawReach(); drawBars(); drawGeoButtons(); drawMetrics(); drawView(); drawClosed(); drawClosedInfo(); drawCopper(); drawRob(); drawFair(); drawChain(); drawSearch(); drawLength(); drawLF(); drawCert(); drawClutter(); drawSteer(); drawJunction(); drawFlat(); drawTables(); }
+function redraw() { drawTiles(); drawMethodButtons(); drawReach(); drawBars(); drawGeoButtons(); drawMetrics(); drawView(); drawClosed(); drawClosedInfo(); drawCopper(); drawRob(); drawFair(); drawChain(); drawSearch(); drawLength(); drawLF(); drawCert(); drawClutter(); drawHybrid(); drawSteer(); drawJunction(); drawFlat(); drawTables(); }
 function attachDrag(cv, st, draw) {
   let drag = null;
   cv.addEventListener("pointerdown", e => { drag = [e.clientX, e.clientY, st.yaw, st.pitch]; cv.setPointerCapture(e.pointerId); });
