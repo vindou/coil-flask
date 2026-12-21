@@ -65,8 +65,18 @@ def solve_constrained(H, C, d):
     minimised.  (Solving the KKT system by least squares lost the conditions:
     the entries of H are many orders larger than those of C.)  Returns x and
     the ratio of the smallest to the largest singular value of the
-    row-normalised conditions (0 means they are dependent)."""
+    row-normalised conditions (0 means they are dependent).  A condition
+    whose row is zero cannot be influenced: it is left out and the ratio is
+    reported as 0, so the caller sees the failure in the residual (R0; such a
+    row used to give NaN and "SVD did not converge")."""
+    C, d = np.asarray(C, float), np.asarray(d, float)
     scale = np.linalg.norm(C, axis=1, keepdims=True)
+    live = scale[:, 0] > 1e-13 * max(scale.max(), 1e-300)
+    if not live.all():
+        if not live.any():
+            return np.zeros(C.shape[1]), 0.0
+        x, _ = solve_constrained(H, C[live], d[live])
+        return x, 0.0
     Cn, dn = C / scale, d / scale[:, 0]
     U, sv, Vt = np.linalg.svd(Cn, full_matrices=True)
     m = len(sv)
@@ -120,4 +130,8 @@ def connect(taus, P0, dP0, field, P1=None, dP1=None, K=1.0, power=0.0, rounds=1)
             info["rank_q"].append(s)
     br = TauBranch(taus, np.stack([Q[:n], Pv[:n]], axis=1), np.stack([Q[n:], Pv[n:]], axis=1))
     info["residual"] = float(np.linalg.norm(br.field(K) - np.asarray(field, float)))
+    info["ok"] = info["residual"] < 1e-8 * max(1.0, float(np.linalg.norm(field)))
+    info["reason"] = None if info["ok"] else (
+        "no hold on the axial field (q is identically zero, or the conditions are dependent)"
+        if min(info["rank_p"] + info["rank_q"]) < 1e-10 else "conditions not met")
     return br, info

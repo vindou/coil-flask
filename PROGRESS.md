@@ -1276,3 +1276,41 @@ Added `README.md` (what the project is, the two formulas it rests on, the librar
 1. The main line. Phase 4 made the tau-gauge planner fast and exact, but on reach it is behind a plain gradient optimiser in every setting tried, and the review's proposed uses for it (clutter, hybrid) did not show an advantage. Keeping it as the main line is still the standing decision; the evidence for revisiting it is now stronger than at the end of Phase 3.
 2. Several field points (the review's fifth item) is outside the agreed scope and was not started.
 3. Whether to commit `post_thrust_1.md`, which `theory.md` and `PROGRESS.md` cite by name; it has been left out of the repository.
+
+# Phase 5: answering the second outside review (post_thrust_2.md)
+
+The review was written against commit `4b5668c`. Its claims are treated as conjectures until reproduced here.
+
+## Phase 5 status
+
+| Milestone | Topic | Status |
+| --- | --- | --- |
+| R0 | Reproduce the review | done (crash reproduced and fixed; sequential column confirmed exactly, also under certified checks) |
+| R1 | Joint steering | not started |
+| R2 | What limits fixed-end steering | not started |
+| R3 | Joint steering in the planner; checkpoint | not started |
+| R4 | The lead inside the plan | not started |
+| R5 | Routing benchmarks | not started |
+| R6 | Steering as initialiser | not started |
+| R7 | Record | not started |
+
+## R0 Reproduce the review — done
+
+Code: `src/coilflat/steer.py` (`solve_constrained`, `connect`), `tests/test_steer.py` (1 new, 58 pass), `experiments/r0_bench.py`, results `experiments/results/r0_bench.json`.
+
+**The crash (reproduced, cause found, fixed).** `steer.connect(np.linspace(0.2, 0.6, 8), P0=[0, 0], dP0=[0, 0], field=[0.1, 0, 0.1])` raised `LinAlgError: SVD did not converge`, as the review says. Cause: with a zero start state and b_y = 0 the smoothest q is identically zero, so the axial row K A^T Q handed to the p solve is the zero vector; `solve_constrained` normalises each row by its norm, which gave NaN. The review's reading (q = 0 leaves p no hold on b_z) is correct. Fix: a zero row is left out and the conditioning ratio is returned as 0; `connect` now returns `info["ok"]` and `info["reason"]`, and on this case reports "no hold on the axial field" with the transverse field still exact. This is a failure of the two-stage order, not of the problem: a non-zero q would give p a hold. R1 addresses that.
+
+**The sequential column of the review's table (confirmed exactly, checked numerically on the 300 Q1 pieces).** `experiments/r0_bench.py` regenerates the Q1 problem set (same generator and seed) as a reusable benchmark: eight uniform knots, start state and field prescribed, end state fixed or free.
+
+| End | Check | 0 | 0.02 | 0.05 | 0.10 | 0.20 |
+| --- | --- | --- | --- | --- | --- | --- |
+| fixed | % within limits | 99.7 | 18.7 | 9.0 | 5.0 | 1.3 |
+| fixed | median peak curvature | 1.2 | 30.1 | 80.8 | 215.8 | 635.2 |
+| free | % within limits | 98.3 | 92.7 | 86.3 | 79.0 | 69.0 |
+| free | median peak curvature | 1.2 | 1.3 | 1.4 | 1.7 | 3.1 |
+
+These are the review's figures and Q1's own committed figures; there is no difference. Median 0.83 ms, worst field residual 3e-14. The certified check (`certify_limits`) agrees with the 200-per-interval sampled check on all 3000 connections, with none undecided, so the review's use of sampled checks did not distort this column.
+
+**A correction to Q1 (proven).** Q1 reported "alternating x6" as a variant and found it no better. It could not be: after the p solve, the current q already satisfies the axial condition that the next q solve adds, and it was the minimiser without that condition, so it is still the minimiser with it. Alternating q and p solves after the first two is a no-op; the committed Q1 rows for the alternating variants equal the two-stage rows to all digits. The two-stage solution is a fixed point of alternation but not a joint minimiser, which is what the review's proposal targets.
+
+**Not verified.** The review's statement that the tests pass on GitHub Actions (the `gh` tool is not logged in here); locally 58 pass.

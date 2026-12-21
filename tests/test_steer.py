@@ -74,3 +74,15 @@ def test_planner_with_steering_edges_solves_and_verifies():
     assert v["error_extrap"] < 1e-7 and v["max_curvature"] <= 10.0 and v["R_min"] >= 0.5
     for c, b in pieces:                                           # the steering stretch joins with value and slope
         assert np.all(np.diff(b.taus) > 0) or np.all(np.diff(b.taus) < 0)
+
+
+def test_zero_axial_row_reports_failure():
+    """R0: q identically zero leaves p no hold on b_z; that is a reported
+    failure, not an exception (the review's crash case)."""
+    br, info = steer.connect(np.linspace(0.2, 0.6, 8), [0, 0], [0, 0], [0.1, 0, 0.1])
+    assert not info["ok"] and "axial" in info["reason"]
+    assert np.all(np.isfinite(br.P))
+    f = br.field(1.0)
+    assert abs(f[0] - 0.1) < 1e-10 and abs(f[1]) < 1e-10      # the transverse conditions still hold
+    br, info = steer.connect(np.linspace(0.2, 0.6, 8), [0, 0], [0, 0], [0.1, 0, 0.0])
+    assert info["ok"]                                          # the same case with nothing asked of b_z

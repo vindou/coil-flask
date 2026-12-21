@@ -469,7 +469,7 @@ def fair_rows():
 def milestones():
     out = []
     for line in open(os.path.join(ROOT, "PROGRESS.md")):
-        m = re.match(r"\|\s*([MNPQ]\d)\s*\|\s*(.*?)\s*\|\s*(.*?)\s*\|\s*$", line)
+        m = re.match(r"\|\s*([MNPQR]\d)\s*\|\s*(.*?)\s*\|\s*(.*?)\s*\|\s*$", line)
         if m:
             out.append(dict(id=m.group(1), topic=m.group(2), status=m.group(3)))
     return out
