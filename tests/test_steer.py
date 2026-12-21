@@ -158,3 +158,21 @@ def test_joint_steering_exact_and_no_worse():
             assert ij["cost"] <= is_["cost"][-1] * (1 + 1e-9)
         if trial < 6:
             assert np.linalg.norm(_bs(bj) - field) < 1e-5 * max(1, np.abs(bj.P).max() ** 2)
+
+
+def test_reweighted_steering_stays_exact_and_weighted_matrix():
+    """R2: every round of reweighted steering is a joint solve, so the field and
+    the end states stay exact; a constant weight reproduces the plain matrix."""
+    kn = np.linspace(0.3, 0.7, 8)
+    H0 = steer.smooth_matrix(kn)
+    assert np.allclose(steer.smooth_matrix(kn, weight=lambda t: 3.0 * np.ones_like(t)), 3.0 * H0)
+    assert np.allclose(steer.smooth_matrix(kn, weight=lambda t: np.abs(t) ** 2), steer.smooth_matrix(kn, power=2.0))
+    P0, dP0, P1, dP1 = np.array([0.1, 0.2]), np.array([0.4, -0.3]), np.array([0.3, 0.1]), np.array([0.2, 0.5])
+    field = np.array([0.15, -0.1, 0.2])
+    outs = steer.connect_reweighted(kn, P0, dP0, field, P1=P1, dP1=dP1, rounds=3, peak=1.0)
+    assert len(outs) == 4
+    for br, info in outs:
+        assert info["ok"]
+        assert np.allclose(br.P[0], P0) and np.allclose(br.dP[-1], dP1)
+        assert np.linalg.norm(br.field(1.0) - field) < 1e-10
+    assert np.linalg.norm(_bs(outs[-1][0]) - field) < 1e-6

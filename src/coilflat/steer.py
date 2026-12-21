@@ -29,8 +29,9 @@ def _second_derivative_rows(h, u):
     return np.stack([(-6 + 12 * u) / h ** 2, (6 - 12 * u) / h ** 2, (-4 + 6 * u) / h, (-2 + 6 * u) / h], axis=-1)
 
 
-def smooth_matrix(taus, power=0.0):
-    """H with F^T H F = integral of |tau|^power f''(tau)^2 |dtau|."""
+def smooth_matrix(taus, power=0.0, weight=None):
+    """H with F^T H F = integral of |tau|^power f''(tau)^2 |dtau|; `weight`, a
+    function of an array of tau, replaces |tau|^power when given."""
     taus = np.asarray(taus, float)
     n = len(taus)
     H = np.zeros((2 * n, 2 * n))
@@ -38,7 +39,8 @@ def smooth_matrix(taus, power=0.0):
         h = taus[k + 1] - taus[k]
         u = 0.5 * (_GX + 1.0)
         B = _second_derivative_rows(h, u)
-        w = 0.5 * _GW * abs(h) * np.abs(taus[k] + h * u) ** power
+        tk = taus[k] + h * u
+        w = 0.5 * _GW * abs(h) * (np.abs(tk) ** power if weight is None else weight(tk))
         idx = np.array([k, k + 1, n + k, n + k + 1])
         H[np.ix_(idx, idx)] += (B * w[:, None]).T @ B
     return H
@@ -273,3 +275,40 @@ def connect_joint(taus, P0, dP0, field, P1=None, dP1=None, K=1.0, power=0.0, H=N
     info["ok"] = info["residual"] < 1e-8 * max(1.0, float(np.linalg.norm(field)))
     info["reason"] = None if info["ok"] else "conditions not met"
     return br, info
+
+
+def geometric_weight(br, peak=0.0, kappa_ref=10.0, floor=1e-3):
+    """Weight w(tau) for which the integral of w |P''|^2 dtau approximates the
+    integral of curvature^2 along the wire `br`: w = R^2 / |dX/dtau|^3, the
+    leading term when P'' dominates the wire's second derivative.  With
+    peak > 0 the weight is raised where br bends hard, by (1 + (kappa /
+    kappa_ref)^2)^peak.  Returns a function of tau (linear interpolation)."""
+    from .core import wire_speed_curvature
+    ts = br.sample_taus(8)
+    with np.errstate(all="ignore"):
+        rd = br.wire(ts, order=2)
+        R = np.linalg.norm(rd[:, :, 0], axis=1)
+        sp, kap = wire_speed_curvature(rd)
+        w = R ** 2 / sp ** 3
+        if peak:
+            w = w * (1.0 + (kap / kappa_ref) ** 2) ** peak
+    w = np.where(np.isfinite(w), w, np.nanmax(w[np.isfinite(w)]) if np.isfinite(w).any() else 1.0)
+    w = np.maximum(w, floor * w.max())
+    order = np.argsort(ts)
+    ts, w = ts[order], w[order]
+    return lambda t: np.interp(t, ts, w)
+
+
+def connect_reweighted(taus, P0, dP0, field, P1=None, dP1=None, K=1.0, rounds=3, peak=0.0, kappa_ref=10.0):
+    """Joint steering with the smoothness weight recomputed from the previous
+    solution (`geometric_weight`); every round is one joint solve, so the field
+    and the end conditions are exact after each.  Returns the list of
+    (TauBranch, info) of all rounds, the unweighted solve first."""
+    out = [connect_joint(taus, P0, dP0, field, P1=P1, dP1=dP1, K=K)]
+    for _ in range(rounds):
+        br = out[-1][0]
+        if br is None or not np.all(np.isfinite(br.P)):
+            break
+        H = smooth_matrix(taus, weight=geometric_weight(br, peak=peak, kappa_ref=kappa_ref))
+        out.append(connect_joint(taus, P0, dP0, field, P1=P1, dP1=dP1, K=K, H=H))
+    return out

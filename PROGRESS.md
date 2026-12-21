@@ -1287,7 +1287,7 @@ The review was written against commit `4b5668c`. Its claims are treated as conje
 | --- | --- | --- |
 | R0 | Reproduce the review | done (crash reproduced and fixed; sequential column confirmed exactly, also under certified checks) |
 | R1 | Joint steering | done (review's figures reproduced exactly under certified checks: fixed end 34.0% against 18.7% at 0.02; still 1.7% at 0.20) |
-| R2 | What limits fixed-end steering | not started |
+| R2 | What limits fixed-end steering | done (mostly the smoothness measure and the chart; with both changed, fixed-end steering certifies 93, 89, 79, 66% against 34, 16, 6, 2%) |
 | R3 | Joint steering in the planner; checkpoint | not started |
 | R4 | The lead inside the plan | not started |
 | R5 | Routing benchmarks | not started |
@@ -1348,3 +1348,55 @@ Median peak curvature, fixed end: two-stage 30.1, 80.8, 215.8, 635.2; joint 15.5
 - New here: with the far end free the joint solve is also better, by 3 to 6 points, and it fixes the 5 failures at zero offset.
 
 **Verdict on the review's claim.** Confirmed as stated, including its caveat: the joint solve halves the failure at small field changes and cuts peak curvature by 2 to 8 times, but fixed-end steering still fails on 66% of connections at a change of 0.02 and on 98% at 0.20, and the median peak curvature stays above the limit at every non-zero offset. Whether what remains is the smoothness measure or infeasible problems is R2.
+
+## R2 What limits fixed-end steering — done
+
+Code: `src/coilflat/steer.py` (`smooth_matrix(weight=)`, `geometric_weight`, `connect_reweighted`), `experiments/r2_limits.py` (`reference`, `variants`), test in `tests/test_steer.py` (1 new, 62 pass), results `experiments/results/r2_reference.json`, `r2_variants.json`, figure `experiments/figures/joint_steering.png`.
+
+**A. Reference (checked numerically, 300 fixed-end problems at each offset).** A slow general optimiser looks for any C^1 cubic curve on 16 knots in the same chart and tau interval that meets both end states, the field and the limits: linear conditions removed exactly, nonlinear least squares on the limit violations and the axial condition, Newton steps to make the axial condition exact, then the certified check. Starts: the joint solution and the reference solution at the previous offset; up to 250 function evaluations each; median 0.26 to 1.2 s. It finds a certified curve on
+
+| Offset | 0 | 0.02 | 0.05 | 0.10 | 0.20 |
+| --- | --- | --- | --- | --- | --- |
+| reference finds a curve (of 300) | 300 | 266 | 244 | 229 | 191 |
+
+"Not found" is not a proof that none exists, and the reference is not exhaustive: the reweighted solver below, in the same chart, certifies 9, 6, 6 and 1 connections that the reference missed.
+
+**B. Variants that keep "linear conditions plus one quadratic" (fixed end, certified, % of 300).**
+
+| Variant | 0.02 | 0.05 | 0.10 | 0.20 | ms |
+| --- | --- | --- | --- | --- | --- |
+| two-stage (Phase 4) | 18.7 | 9.0 | 5.0 | 1.3 | 0.8 |
+| joint, 8 knots | 34.0 | 16.0 | 6.3 | 1.7 | 1.2 |
+| joint, 16 knots | 33.3 | 16.0 | 6.7 | 1.3 | 1.9 |
+| joint, knots spaced geometrically in tau | 33.7 | 16.0 | 6.7 | 1.3 | 1.2 |
+| joint, tau^2 weight | 27.0 | 10.0 | 2.7 | 1.7 | 1.2 |
+| joint, tau^4 weight | 21.0 | 7.7 | 2.0 | 0.3 | 1.2 |
+| joint, tau^-2 weight | 37.0 | 15.7 | 7.7 | 2.0 | 1.2 |
+| geometric weight, 1 round, 8 knots | 61.0 | 35.7 | 15.0 | 7.3 | 2.7 |
+| geometric weight, 3 rounds, 8 knots | 70.0 | 41.7 | 17.7 | 7.3 | 5.7 |
+| geometric weight, 3 rounds, 16 knots | 73.3 | 42.7 | 19.0 | 6.0 | 8.7 |
+| geometric and peak weight, 6 rounds, 16 knots | 80.0 | 54.7 | 28.0 | 10.3 | 15 |
+| the same, any of the 6 rounds | 82.3 | 57.7 | 33.7 | 13.0 | 24 |
+| joint, 8 knots, best of up to 13 charts | 70.3 | 52.3 | 40.3 | 26.7 | 17 |
+| geometric and peak weight, any round, best of up to 13 charts | 92.7 | 89.0 | 79.3 | 66.0 | 30 |
+
+- *Geometric weight.* The smoothness measure becomes the integral of w(tau) |P''|^2 dtau with w = R^2 / |dX/dtau|^3 taken from the previous solution; this is the leading term of the integral of curvature squared along the wire when P'' dominates the wire's second derivative (conjectured as an approximation; its effect is what is measured). The peak variant multiplies w by 1 + (kappa / 10)^2 from the previous solution. Each round is one joint solve, so field and end states are exact after every round (tested).
+- *Charts.* The same world end states and world field are posed in up to 12 further charts (axes scattered about the mean direction of the two ends; a chart is used only if both ends lie on its side with tau moving the same way). Median 9 usable charts; 43% of the certified answers of the best variant are in a chart other than the original. Field checked by direct Biot-Savart in world coordinates at two resolutions on 446 certified connections: worst error 7e-13.
+- *No effect or harmful.* More knots, knot placement, and weights that are a power of tau. The tau^4 weight, which Phase 4 used for steering edges, is the worst choice for a fixed end.
+- *Not applicable (proven).* The end tau cannot be a free choice when the end state is fixed: tau is a function of position. Splitting a connection in two inside one chart adds nothing beyond more knots, because a C^1 cubic already has a free state at every interior knot; a split is only different when the two halves use different charts, which is not tried here (the chart variants above use one chart per connection).
+
+**Attribution (checked numerically).** A connection is "known solvable" if any method here certified a wire for it. Counts of 300:
+
+| Offset | 0.02 | 0.05 | 0.10 | 0.20 |
+| --- | --- | --- | --- | --- |
+| known solvable | 284 | 275 | 257 | 224 |
+| two-stage solves | 56 | 27 | 15 | 4 |
+| gained by the joint solver | +46 | +21 | +4 | +1 |
+| gained by the weight (same chart, any round) | +145 | +125 | +82 | +34 |
+| gained by the choice of chart | +31 | +94 | +137 | +159 |
+| solvable but still missed | 6 | 8 | 19 | 26 |
+| no wire known | 16 | 25 | 43 | 76 |
+
+So of the two-stage solver's fixed-end failures, the solver order explains a small part (the review's point, confirmed), the smoothness measure the largest part at small field changes, and the single fixed chart the largest part at large ones. At most 5 to 25% of the benchmark connections may be infeasible. Phase 4's conclusion "end position and tangent as linear conditions: true as algebra, useless in practice" is **withdrawn**: it was a statement about the tau-uniform smoothness measure in one chart, not about fixed-end steering.
+
+**Cost.** The best variant takes 30 ms median against 1.2 ms for one joint solve and about 400 ms for the reference optimiser.

@@ -295,6 +295,18 @@ def joint_results():
         return None
     names = {"sequential": "Two-stage solve (Phase 4)", "joint": "Joint solve (one quadratic equation)"}
     rows = [dict(name=names.get(r["method"], r["method"]), fixed_end=r["fixed_end"], ok=r["ok"], kmax=r["kmax"], ms=r["ms"]) for r in d["certified"]]
+    v, ref = load("r2_variants.json"), load("r2_reference.json")
+    if v:
+        nm = {"geometric weight, 3 rounds, 8 knots": "Joint, weight toward physical curvature, 3 rounds",
+              "geometric and peak weight, any of 6 rounds, 16 knots": "Joint, curvature and peak weight, any of 6 rounds",
+              "joint, 8 knots, best of up to 13 charts": "Joint, best of up to 13 charts",
+              "geometric and peak weight, any of 6 rounds, 16 knots, best of up to 13 charts": "Joint, curvature and peak weight, best of up to 13 charts",
+              "joint, 16 knots": "Joint, 16 knots", "joint, 8 knots, tau^4 weight": "Joint, tau^4 weight"}
+        rows += [dict(name=nm[r["method"]], fixed_end=True, ok=r["ok"], kmax=r["kmax"], ms=r["ms"]) for r in v["certified"] if r["method"] in nm]
+    if ref:
+        rows.append(dict(name="Reference: slow general optimiser, same chart (any certified curve found)", fixed_end=True, reference=True,
+                         ok={str(o): float(np.mean([r["feasible"] for r in ref["rows"] if r["offset"] == o])) for o in d["offsets"]},
+                         kmax={str(o): None for o in d["offsets"]}, ms=float(np.median([r["seconds"] for r in ref["rows"] if r["offset"] > 0]) * 1e3)))
     return dict(n=d["n"], offsets=d["offsets"], rows=rows, review=d["review"], cost_ratio=d["cost_ratio"], only=d["only"],
                 worst_biot_savart=d["worst_biot_savart"], examples=d["examples"][:12])
 
@@ -1115,23 +1127,28 @@ def figures(d=None):
     JT = d.get("joint")
     if JT:
         fig, axs = plt.subplots(1, 3, figsize=(12.5, 3.8))
-        cols = {"Two-stage solve (Phase 4)": SERIES["seg"], "Joint solve (one quadratic equation)": SERIES["chain"]}
+        cols = {"Two-stage solve (Phase 4)": SERIES["seg"], "Joint solve (one quadratic equation)": SERIES["chain"],
+                "Joint, curvature and peak weight, any of 6 rounds": SERIES["grad"],
+                "Joint, curvature and peak weight, best of up to 13 charts": SERIES["tau"],
+                "Reference: slow general optimiser, same chart (any certified curve found)": INK}
+        JT = dict(JT, rows=[r for r in JT["rows"] if r["name"] in cols])
         xs = range(len(JT["offsets"]))
         for ax, fixed, title in ((axs[0], True, "End state fixed"), (axs[1], False, "End of the wire free")):
             for r in JT["rows"]:
                 if r["fixed_end"] != fixed:
                     continue
                 y = [100 * r["ok"][str(o)] for o in JT["offsets"]]
-                ax.plot(xs, y, color=cols.get(r["name"], INK), linewidth=2, marker="o", markersize=6, label=f"{r['name']}, {r['ms']:.1f} ms")
+                ax.plot(xs, y, color=cols.get(r["name"], INK), linewidth=2, marker="o", markersize=6, linestyle="--" if r.get("reference") else "-",
+                        label=f"{r['name'].split(' (any')[0]}, {r['ms']:.1f} ms")
             ax.set_xticks(list(xs))
             ax.set_xticklabels([str(o) for o in JT["offsets"]])
             ax.set_ylim(0, 105)
             ax.set_title(title, fontsize=9, color=INK)
             ax.set_xlabel("size of the change asked of the field")
-            ax.legend(frameon=False, fontsize=7, loc="upper right" if fixed else "lower left")
+            ax.legend(frameon=False, fontsize=6, loc="lower left")
         axs[0].set_ylabel("connections certified within the limits (%)")
         for r in JT["rows"]:
-            if r["fixed_end"]:
+            if r["fixed_end"] and not r.get("reference"):
                 axs[2].plot(xs, [r["kmax"][str(o)] for o in JT["offsets"]], color=cols.get(r["name"], INK), linewidth=2, marker="o", markersize=6, label=r["name"])
         axs[2].axhline(10, color=INK, linewidth=0.8, linestyle="--")
         axs[2].text(0.05, 10.8, "bend limit", fontsize=7, color=INK)
@@ -1140,13 +1157,13 @@ def figures(d=None):
         axs[2].set_xticklabels([str(o) for o in JT["offsets"]])
         axs[2].set_title("End state fixed: median peak curvature", fontsize=9, color=INK)
         axs[2].set_xlabel("size of the change asked of the field")
-        axs[2].legend(frameon=False, fontsize=7, loc="upper left")
+        axs[2].legend(frameon=False, fontsize=6, loc="upper left")
         for ax in axs:
             ax.grid(True, color=GRID, linewidth=0.6)
             ax.set_axisbelow(True)
             for s_ in ("top", "right"):
                 ax.spines[s_].set_visible(False)
-        fig.suptitle(f"Joint steering on {JT['n']} reference pieces, eight knots, certified checks", fontsize=9, color=INK)
+        fig.suptitle(f"Joint steering on {JT['n']} reference pieces, certified checks", fontsize=9, color=INK)
         fig.tight_layout()
         fig.savefig(os.path.join(FIG, "joint_steering.png"))
         plt.close(fig)

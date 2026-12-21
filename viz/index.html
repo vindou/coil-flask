@@ -615,10 +615,10 @@ function drawHybrid() {
 
 function drawJoint() {
   const T = D.joint; if (!T) { $("jointCard").style.display = "none"; return; }
-  $("jointNote").textContent = `The same ${T.n} reference pieces as below, eight knots, judged by the certified check. The two-stage solve fixes one coordinate before it looks at the axial field; the joint solve finds the smoothest pair that meets everything, by one eigendecomposition and a one-variable root search. Columns give the share of connections within the limits for each size of field change; the last columns give the median peak curvature (the limit is 10). The outside review's prototype figures are reproduced exactly.`;
+  $("jointNote").textContent = `The same ${T.n} reference pieces as below, eight knots, judged by the certified check. The two-stage solve fixes one coordinate before it looks at the axial field; the joint solve finds the smoothest pair that meets everything, by one eigendecomposition and a one-variable root search. Columns give the share of connections within the limits for each size of field change; the last columns give the median peak curvature (the limit is 10). The outside review's prototype figures are reproduced exactly. Further rows keep the same solve and change what it minimises (a weight that approximates the wire's physical curvature, recomputed from the previous solution) or the chart the connection is posed in. The reference row is a slow general optimiser in the original chart: where it finds a curve, the connection is known to be possible.`;
   let s = "<tr><th>Method</th><th>End of the wire</th><th class='num'>Time (ms)</th>" + T.offsets.map(o => `<th class="num">Change ${o}</th>`).join("") + T.offsets.slice(1).map(o => `<th class="num">Peak bend at ${o}</th>`).join("") + "</tr>";
   for (const r of T.rows) {
-    s += `<tr><td>${r.name}</td><td>${r.fixed_end ? "fixed state" : "free"}</td><td class="num">${fmt(r.ms, 1)}</td>` + T.offsets.map(o => `<td class="num">${fmt(100 * r.ok[String(o)], 1)}%</td>`).join("") + T.offsets.slice(1).map(o => `<td class="num">${fmt(r.kmax[String(o)], 1)}</td>`).join("") + "</tr>"; }
+    s += `<tr><td>${r.name}</td><td>${r.fixed_end ? "fixed state" : "free"}</td><td class="num">${fmt(r.ms, 1)}</td>` + T.offsets.map(o => `<td class="num">${fmt(100 * r.ok[String(o)], 1)}%</td>`).join("") + T.offsets.slice(1).map(o => `<td class="num">${r.kmax[String(o)] == null ? "" : fmt(r.kmax[String(o)], 1)}</td>`).join("") + "</tr>"; }
   $("jointTable").innerHTML = s;
 }
 
