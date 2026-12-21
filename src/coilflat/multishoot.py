@@ -78,7 +78,8 @@ def eval_piece(chart, x, tn, dts, accs, soft, K=1.0, samples=8):
 class Problem:
     """State of a multiple-shooting problem; solve() may be called repeatedly."""
 
-    def __init__(self, pieces, target, lim, K=1.0, close_to=None, soft=None, weight=30.0, min_edges=3, free_span=True):
+    def __init__(self, pieces, target, lim, K=1.0, close_to=None, soft=None, weight=30.0, min_edges=3, free_span=True,
+                 end_field=None):
         """min_edges: pieces with fewer edges have their edges halved (the wire
         is unchanged) so that there is something to optimise.  free_span: each
         piece's extent in tau is an unknown (all its steps scaled by exp(s));
@@ -94,6 +95,8 @@ class Problem:
         self.lim, self.K, self.weight = lim, K, weight
         self.soft = soft or soft_limits(lim)
         self.close_to = close_to
+        self.end_field = end_field      # optional: (end x, end tangent) -> field added by what follows the wire (Q4: the lead's bend)
+        self._end_cache = (None, None)
         self.V, self.S = [], []
         for i, (c, b) in enumerate(pieces):
             x, tn = cn.world_state(c, b.taus[0], b.P[0], b.dP[0], np.sign(b.taus[-1] - b.taus[0]))
@@ -114,7 +117,12 @@ class Problem:
         return eval_piece(self.charts[i], x, tn, self.dts[i] * np.exp(v[6]), a, self.soft, self.K)
 
     def conditions(self, V, E):
-        r = [self.target - sum(e[3] for e in E)]
+        f = sum(e[3] for e in E)
+        if self.end_field is not None:
+            if self._end_cache[0] is not E[-1]:
+                self._end_cache = (E[-1], self.end_field(E[-1][1], E[-1][2]))
+            f = f + self._end_cache[1]
+        r = [self.target - f]
         for i in range(self.n - 1):
             r += [V[i + 1][:3] - E[i][1], E[i + 1][4] - E[i][2]]
         if self.close_to is not None:

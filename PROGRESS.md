@@ -1045,8 +1045,8 @@ The review's claims are treated as conjectures until reproduced here.
 | Q1 | Linear steering | done (free end: as reliable as shooting, 6 times faster; fixed end: unusable) |
 | Q2 | Steering in the planner; checkpoint | done (95 of 120 against 54; closing by steering fails) |
 | Q3 | A length-optimised gradient baseline | done (gap falls from 40% to about 10%; chained shorter on 48 to 59 of 83) |
-| Q4 | Certified geometry and a valid lead | next |
-| Q5 | Clutter | todo |
+| Q4 | Certified geometry and a valid lead | done (limits certified on all planned designs; a real bend in the lead changes reach to 73 and 85 of 120) |
+| Q5 | Clutter | next |
 | Q6 | Hybrid | todo |
 | Q7 | Reproducibility | todo |
 
@@ -1152,6 +1152,42 @@ A second run favours the baseline: 60 rounds instead of 12, a stopping threshold
 
 **Answer to the review's question.** The saving reported in P7 (median 1.51 against 2.54, 40%) was mostly unequal effort. Under the same shortening the chained wires are 13% shorter in the median ratio, 10% when the baseline is given more effort, and the chained wire is the shorter one on 48 to 59 of 83 targets, not 50 of 56. What remains is not a property of length optimisation in one representation or the other: both are local and both stop near the curvature limit. It comes from where each method starts. Steering produces a direct wire; the gradient method starts from random multi-bend shapes and keeps their overall form. That reading is supported by the arc problems and is otherwise an interpretation (conjectured); it was not tested by, for example, starting the gradient method from the chained design.
 
-## Q4 — next
+## Q4 Certified geometry and a valid lead — done
 
-Plan: certified geometry. (1) Bounds that cannot miss a violation between samples: for a cubic piece in the tau gauge, bound curvature and distance from A over an interval from values and derivative bounds at its ends (interval arithmetic or Lipschitz constants), subdividing until the bound decides; the same for world-space splines and for clearance (distance between two short pieces bounded by endpoint distances and lengths). (2) A lead with a valid transition: a circular fillet within the curvature limit from the wire's end tangent into the radial direction, its field computed and included. (3) Re-evaluate the finished designs of every method (Q2 chained, P3 gradient, Q3 shortened sets) and report what changes.
+Code: `src/coilflat/certify.py` (interval arithmetic, `cubic_enclosures`, `TauSpans`, `WorldSpans`, `certify_limits`, `subarcs`, `certify_clearance`, `fillet_lead`); option `end_field` in `multishoot.Problem`; `experiments/q4_certify.py`; tests `tests/test_certify.py` (6 new, 53 pass); results `experiments/results/q4_certify.json`; figure `experiments/figures/certified.png`; new table and bent-lead designs in the artifact.
+
+**Certified limits (proven, in exact arithmetic).** A wire is a list of cubic spans: P(tau) in the tau gauge, or the wire itself for a world-space B-spline. On a sub-interval the cubic and its first two derivatives are enclosed by their Bernstein coefficients (convex hull property), and distance from A, speed and curvature are enclosed by interval arithmetic on the wire formulas. If the enclosure is inside the limits the whole sub-interval is; if a point value is outside, the wire fails; otherwise the sub-interval is halved (up to 16 times). Floating-point rounding is not controlled; decisions carry a relative margin of 1e-9. Curvature is discontinuous at knots of a tau-gauge piece (C^1 only); each span is bounded on its own side.
+
+**Certified clearance (proven, in exact arithmetic).** The wire is cut into sub-arcs with upper and lower bounds on their lengths from the speed enclosure. Every point of a sub-arc is within half its length bound of its midpoint, so two sub-arcs are at least |m_i - m_j| - (L_i + L_j)/2 apart. A pair is exempt only if certainly within 0.30 of each other along the wire (upper bounds); a violation is declared only for actual points certainly beyond 0.30 (lower bounds); anything else that cannot be certified is "not decided", after refining to 320 sub-arcs per span.
+
+**Failed on the way.** The first clearance check declared a violation when a whole sub-arc was within D and its upper-bound arc position was beyond the exempt stretch. That is not a definite violation, and it reported 4 to 5 failures among chained designs that are in fact borderline at the exemption boundary. Replaced by the point-based rule above; the earlier run is not reported.
+
+**The lead (my choice of model).** From the wire's end a circular arc of radius 0.125 (curvature 8) in the plane through A containing the end point and tangent, turning until its tangent is radial and outward, then straight along the radius. The straight part is exactly radial, so it adds no field whatever its length; the arc does, and its field is added to the field condition. Wire and bend are solved together (Newton on the multiple-shooting problem, or on the spline's control points, with the bend's field a function of the wire's end state). An earlier fixed-point iteration (solve the wire, recompute the bend, repeat) mostly failed to converge in 12 rounds.
+
+**Results (checked numerically; 120 targets; chained = Q2 planner with steering, gradient = P3 design refitted as a spline).**
+
+| | Chained | Gradient |
+| --- | --- | --- |
+| Designs | 94 | 113 (7 of 120 could not be refitted as a spline that passes) |
+| As planned: certified / not decided / violation | 89 / 5 / 0 | 109 / 4 / 0 |
+| Shortened: certified / not decided / violation | 84 / 4 / 0 (of 88) | 102 / 6 / 5 (of 113) |
+| Field of the bend, relative to the target (median) | 1.34 | 0.17 |
+| Bend field over a tenth of the target; over the target | 90; 63 (of 94) | 75; 4 (of 113) |
+| Re-solved with the bend: converged | 83 | 107 |
+| Re-solved: certified / not decided / violation | 73 / 2 / 8 | 85 / 0 / 22 |
+| Re-solved: worst total field error (raw; extrapolated) | 3.3e-7; 9.1e-10 | 1.1e-6; 4.5e-8 |
+| Certified check, median time | 17 ms | 6 ms |
+
+- **Sampled limits held for planned designs.** No planned design of either method violates distance or curvature anywhere (0 of 207). Sampling at 200 points per knot interval (chained) was enough.
+- **One real sampling miss.** 5 of 113 shortened gradient wires exceed the curvature limit between samples: the 400-point check used in Q3 reads exactly 8.0 on each, the certificate finds a point above 10. The shortened spline concentrates bending between its sample points; shortened chained wires show none (0 of 88). Q3's gradient lengths are therefore slightly optimistic for those 5.
+- **Clearance: no definite violation among planned or shortened designs.** 4 to 6 per set are not decided, all at the boundary of the exempt stretch near the junction or the lead, where the sampled rule and a pointwise guarantee differ.
+- **The bend matters, most for the chained planner.** Its wires tend to end heading inward (median bend angle 2.14 rad against 1.33), so the bend is long and close to A. A design made with the kinked lead and built with a real bend would miss its target by more than the target on 63 of 94 chained designs. For the gradient method the typical error is 17% of the target.
+- **With the bend included, valid designs: chained 73 of 120, gradient 85 of 120.** All re-solved wires meet the limits; the failures are clearance (wire to loop 4 and 18, lead to loop 4 and 4), because the re-solve moves the wire and has no clearance term, and 11 and 6 that did not converge. Neither method was re-planned with the bend in the loop; these are lower bounds on what each could do.
+
+**What changes.** (1) The reach numbers of Q2 and P3 (95 and 120) are for a lead with a kink. With a physically valid bend and certified checks they are 73 and 85 by re-solving, and the planners themselves need the bend in their field condition. (2) Sampled checks were sound for planned designs but not for wires pushed against the curvature limit by a spline optimiser. (3) The certified checks cost milliseconds and can replace the sampled ones.
+
+**Not done.** Planning with the bend's field inside the search (steering to target minus bend, clearance in the re-solve); certificates with controlled rounding; a certificate for the polyline wires of the straight-segment baseline (they are not smooth curves).
+
+## Q5 — next
+
+Plan: clutter. Environments: the free-space task plus forbidden balls placed near the straight route from the junction, in three levels (1, 3, 6 balls) and a few layouts each; a subset of the 120 targets. Every method gets obstacle handling of comparable effort: the chained planner rejects edges and steering candidates that enter a ball (with margin) and checks finished designs; the gradient method gets a penalty on penetration during optimisation, the same final check, and the same restarts. Report reach, time, length by level.

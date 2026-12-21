@@ -166,6 +166,17 @@ def chain_designs():
                 kmax=round(r["max_curvature"], 2), rmin=round(r["R_min"], 3), rmax=round(r["R_max"], 3),
                 err=float("%.1e" % r["error_extrap"]), n_pieces=r["n_pieces"],
                 pieces=[dict(axis=rnd(g["axis"]), points=g["points"]) for g in r["geometry"]]))
+    d4 = load("q4_certify.json")
+    if d4 and d4.get("chained"):
+        s = [r for r in d4["chained"] if r.get("filleted", {}).get("certified")]
+        s.sort(key=lambda r: -r["bend"]["relative"])
+        for r in s[:10]:
+            f = r["filleted"]
+            out["designs"].append(dict(
+                label=f"with a bent lead, target {r['idx']} (last colour: the bend)", variant="bend", target=r["target"], seconds=None,
+                length=round(f["length"], 3), kmax=round(f["kappa_bound"], 2), rmin=None, rmax=None,
+                err=float("%.1e" % f["error_extrap"]), n_pieces=len(f["geometry"]),
+                pieces=[dict(axis=rnd(g["axis"]), points=g["points"]) for g in f["geometry"]] + [dict(axis=[0, 0, 0], points=f["bend_points"])]))
     return out
 
 
@@ -302,6 +313,36 @@ def length_fair():
     return out
 
 
+def certify_results():
+    """Q4: certified checks and the lead's bend."""
+    d = load("q4_certify.json")
+    if not d:
+        return None
+    out = dict(methods=[])
+    for key, name in (("chained", "Chained planner with steering"), ("gradient", "Gradient spline optimisation")):
+        R = d.get(key)
+        if not R:
+            continue
+        s = [r for r in R if r.get("planned")]
+        row = dict(key=key, name=name, solved=sum(r["solved"] for r in R), designs=len(s), stages=[])
+        for st, label in (("planned", "As planned, kinked lead"), ("shortened", "Shortened, kinked lead"), ("filleted", "Re-solved with a bent lead")):
+            g = [r[st] for r in s if r.get(st)]
+            c = [x for x in g if "certified" in x]
+            row["stages"].append(dict(
+                stage=st, label=label, attempted=len(g), checked=len(c), certified=sum(x["certified"] for x in c),
+                limits_fail=sum(x["limits"] == "fail" for x in c), limits_undecided=sum(x["limits"] == "undecided" for x in c),
+                clearance_fail=sum(x["clearance"] == "fail" for x in c), clearance_undecided=sum(x["clearance"] == "undecided" for x in c),
+                not_converged=len(g) - len(c),
+                ms=round(1e3 * float(np.median([x["seconds_limits"] + x["seconds_clearance"] for x in c])), 1) if c else None))
+        b = [r["bend"] for r in s if r.get("bend")]
+        row["bend"] = dict(angle=round(float(np.median([x["angle"] for x in b])), 2), field=round(float(np.median([x["field"] for x in b])), 3),
+                           relative=round(float(np.median([x["relative"] for x in b])), 2),
+                           over_tenth=sum(x["relative"] > 0.1 for x in b), over_one=sum(x["relative"] > 1 for x in b), n=len(b),
+                           relatives=[round(x["relative"], 3) for x in b])
+        out["methods"].append(row)
+    return out
+
+
 def fair_rows():
     """P3: each method without and with the common requirements."""
     rows = []
@@ -431,6 +472,7 @@ def gather():
         length=length_results(),
         steer=steer_results(),
         length_fair=length_fair(),
+        certify=certify_results(),
         fair=fair_rows(),
         robustness=dict(validity=(load("n7_robustness_1.json") or {}).get("validity"),
                         sampling=(load("n7_robustness_2.json") or {}).get("sampling_gap")),
@@ -809,6 +851,53 @@ def figures(d=None):
         fig.suptitle("Wire length when both methods are shortened the same way (below the line: chained is shorter)", fontsize=9, color=INK)
         fig.tight_layout()
         fig.savefig(os.path.join(FIG, "length_fair.png"))
+        plt.close(fig)
+
+    # 15. certified checks and the lead's bend
+    CR = d.get("certify")
+    if CR and CR["methods"]:
+        fig, axs = plt.subplots(1, 2, figsize=(11.5, 3.9), gridspec_kw=dict(width_ratios=[1.5, 1]))
+        ax = axs[0]
+        labels, xs = [], 0
+        for m in CR["methods"]:
+            for stg in m["stages"]:
+                parts = [("certified", stg["certified"], SERIES["grad"]),
+                         ("not decided", stg["limits_undecided"] + stg["clearance_undecided"], "#c9c9c9"),
+                         ("definite violation", stg["checked"] - stg["certified"] - stg["limits_undecided"] - stg["clearance_undecided"], SERIES["seg"]),
+                         ("could not be re-solved", stg["not_converged"], INK2)]
+                bottom = 0
+                for name, v, col in parts:
+                    v = max(v, 0)
+                    ax.bar(xs, v, bottom=bottom, color=col, width=0.7, label=name if xs == 0 else None, edgecolor="white", linewidth=1)
+                    bottom += v
+                ax.text(xs, bottom + 1.5, str(stg["certified"]), ha="center", fontsize=8, color=INK)
+                labels.append(("chained" if m["key"] == "chained" else "gradient") + "\n" + stg["label"].replace(", ", ",\n").replace(" with ", "\nwith "))
+                xs += 1
+            xs += 0.5
+        pos = [0, 1, 2, 3.5, 4.5, 5.5][: len(labels)]
+        ax.set_xticks(pos)
+        ax.set_xticklabels(labels, fontsize=7)
+        ax.set_ylabel("designs")
+        ax.legend(frameon=False, fontsize=7, loc="upper right", ncol=2)
+        ax.set_ylim(0, 150)
+        ax.set_title("Designs passing the certified checks (number above each bar)", fontsize=9, color=INK)
+        ax = axs[1]
+        bins = np.logspace(-3, 1, 25)
+        for m, col in zip(CR["methods"], (SERIES["chain"], SERIES["grad"])):
+            ax.hist(np.clip(m["bend"]["relatives"], 1e-3, 10), bins=bins, color=col, alpha=0.6, label=m["name"])
+        ax.set_xscale("log")
+        ax.axvline(1.0, color=INK2, linewidth=0.8, linestyle="--")
+        ax.set_xlabel("field of the lead's bend / target field")
+        ax.set_ylabel("designs")
+        ax.legend(frameon=False, fontsize=7)
+        ax.set_title("What a bend in the lead adds, if ignored", fontsize=9, color=INK)
+        for ax in axs:
+            ax.grid(True, color=GRID, linewidth=0.6)
+            ax.set_axisbelow(True)
+            for s_ in ("top", "right"):
+                ax.spines[s_].set_visible(False)
+        fig.tight_layout()
+        fig.savefig(os.path.join(FIG, "certified.png"))
         plt.close(fig)
 
     # 10. fair comparison

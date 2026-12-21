@@ -83,19 +83,21 @@ def fit_spline(points, n_ctrl):
     return sol
 
 
-def _residual(x, target, wL, weight=30.0):
+def _residual(x, target, wL, weight=30.0, extra=None):
     pts = curve(x)
     L, kap, R = geometry(pts)
     c = target - field(x)
+    if extra is not None:                     # field of whatever follows the wire (Q4: the lead's bend)
+        c = c - extra(x)
     pen = np.concatenate([np.maximum(0.0, kap - SOFT["kappa"]) / SOFT["kappa"], np.maximum(0.0, SOFT["R_min"] - R),
                           np.maximum(0.0, R - SOFT["R_max"])])
     parts = [weight * c, pen] + ([np.array([wL * L])] if wL > 0 else [])
     return np.concatenate(parts), c, L
 
 
-def _lm(x, target, wL, iters, tol, t_end):
+def _lm(x, target, wL, iters, tol, t_end, extra=None):
     """Levenberg-Marquardt, numerical Jacobian.  With wL = 0 stops when the field is exact and no penalty is active."""
-    r, c, L = _residual(x, target, wL)
+    r, c, L = _residual(x, target, wL, extra=extra)
     mu, h = 1e-2, 1e-6
     for _ in range(iters):
         if wL == 0 and np.linalg.norm(c) < tol:
@@ -106,12 +108,12 @@ def _lm(x, target, wL, iters, tol, t_end):
         for j in range(x.size):
             q = x.copy()
             q[j] += h
-            J[:, j] = (_residual(q, target, wL)[0] - r) / h
+            J[:, j] = (_residual(q, target, wL, extra=extra)[0] - r) / h
         g, H = J.T @ r, J.T @ J
         d = np.maximum(np.diag(H), 1e-12)
         while True:
             xn = x - np.linalg.solve(H + mu * np.diag(d), g)
-            r2, c2, L2 = _residual(xn, target, wL)
+            r2, c2, L2 = _residual(xn, target, wL, extra=extra)
             if np.all(np.isfinite(r2)) and np.linalg.norm(r2) < np.linalg.norm(r):
                 x, r, c, L = xn, r2, c2, L2
                 mu = max(mu / 4.0, 1e-12)

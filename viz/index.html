@@ -193,6 +193,12 @@ details summary { cursor: pointer; font-weight: 500; }
     <div class="scroll"><table id="lfTable"></table></div>
   </section>
 
+  <section class="card" id="certCard">
+    <h2>Certified checks and a lead with a real bend</h2>
+    <p class="sub" id="certNote"></p>
+    <div class="scroll"><table id="certTable"></table></div>
+  </section>
+
   <section class="card" id="steerCard">
     <h2>Linear steering: a connection with an exact field from two linear solves</h2>
     <p class="sub" id="steerNote"></p>
@@ -561,6 +567,17 @@ function drawLF() {
   $("lfTable").innerHTML = s;
 }
 
+function drawCert() {
+  const C = D.certify; if (!C || !C.methods.length) { $("certCard").style.display = "none"; return; }
+  $("certNote").textContent = "Until now limits and clearances were checked at sample points, and the lead left the wire's end at a kink. Here every limit is checked by a bound that holds between samples, and the lead leaves through a circular bend within the curvature limit. The bend adds field at A: " +
+    C.methods.map(m => `for the ${m.key === "chained" ? "chained planner" : "gradient method"} a median of ${fmt(m.bend.relative)} times the target (more than a tenth of it on ${m.bend.over_tenth} of ${m.bend.n} designs)`).join("; ") +
+    ". The last row of each method re-solves the wire with that field included.";
+  let s = "<tr><th>Method</th><th>Design</th><th class='num'>Checked</th><th class='num'>Certified</th><th class='num'>Limit violated</th><th class='num'>Clearance violated</th><th class='num'>Not decided</th><th class='num'>Could not be re-solved</th><th class='num'>Check time (ms)</th></tr>";
+  for (const m of C.methods) for (const g of m.stages)
+    s += `<tr><td>${m.name}</td><td>${g.label}</td><td class="num">${g.checked}</td><td class="num">${g.certified}</td><td class="num">${g.limits_fail}</td><td class="num">${g.clearance_fail}</td><td class="num">${g.limits_undecided + g.clearance_undecided}</td><td class="num">${g.stage === "filleted" ? g.not_converged : "–"}</td><td class="num">${fmt(g.ms, 1)}</td></tr>`;
+  $("certTable").innerHTML = s;
+}
+
 function drawSteer() {
   const T = D.steer; if (!T) { $("steerCard").style.display = "none"; return; }
   $("steerNote").textContent = `Each of ${T.n} random pieces of wire gives a start state and a field it is known to produce. The connection is asked for that field changed by the amount shown (a typical piece's field is 0.5). The field comes out exact every time; the table shows how often the wire also stays within the distance and bend limits.`;
@@ -603,7 +620,7 @@ function drawTables() {
       D.methods.map(m => { const q = t.res[m.key]; return `<td>${q ? (q.solved ? "solved, " + fmt(q.seconds, 1) + " s, length " + fmt(q.length) : "not solved") : "–"}</td>`; }).join("") + "</tr>").join("");
 }
 
-function redraw() { drawTiles(); drawMethodButtons(); drawReach(); drawBars(); drawGeoButtons(); drawMetrics(); drawView(); drawClosed(); drawClosedInfo(); drawCopper(); drawRob(); drawFair(); drawChain(); drawSearch(); drawLength(); drawLF(); drawSteer(); drawJunction(); drawFlat(); drawTables(); }
+function redraw() { drawTiles(); drawMethodButtons(); drawReach(); drawBars(); drawGeoButtons(); drawMetrics(); drawView(); drawClosed(); drawClosedInfo(); drawCopper(); drawRob(); drawFair(); drawChain(); drawSearch(); drawLength(); drawLF(); drawCert(); drawSteer(); drawJunction(); drawFlat(); drawTables(); }
 function attachDrag(cv, st, draw) {
   let drag = null;
   cv.addEventListener("pointerdown", e => { drag = [e.clientX, e.clientY, st.yaw, st.pitch]; cv.setPointerCapture(e.pointerId); });
