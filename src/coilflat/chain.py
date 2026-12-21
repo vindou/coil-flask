@@ -61,6 +61,7 @@ class ChainParams:
     terminal_reach: float = 0.9     # finishing onto the terminal is tried from nodes this close to it ...
     terminal_field: float = 0.6     # ... whose field is within this of the target
     terminal_bias: float = 0.5      # share of position-aimed expansions aimed at the terminal
+    finish_gate: object = None      # optional world point -> bool: finish attempts only from nodes it accepts (R5)
     finish_charts: int = 10         # charts tried per finishing attempt in "radial" and "terminal" modes
     steer_mode: str = "two-stage"   # R3: "two-stage" (Phase 4), "joint", or "reweighted" (joint, then curvature-weighted rounds)
     steer_rounds: int = 4           # reweighted rounds per connection in "reweighted" mode
@@ -549,7 +550,7 @@ def plan_chain(root_chart, root, target, lim=None, rng=None, par=None, K=1.0):
             return out
         return None
 
-    if par.steer:
+    if par.steer and (par.finish_gate is None or par.finish_gate(x0)):
         out = steer_finish(0)
         if out is not None:
             stats.update(seconds=time.perf_counter() - t_start, pieces=len(out), finished_by="steer-root")
@@ -629,7 +630,7 @@ def plan_chain(root_chart, root, target, lim=None, rng=None, par=None, K=1.0):
                     stats.update(seconds=time.perf_counter() - t_start, pieces=len(out), finished_by=how)
                     return out, stats
             continue
-        if par.steer and fdist[-1] < par.steer_radius:
+        if par.steer and fdist[-1] < par.steer_radius and (par.finish_gate is None or par.finish_gate(best["x"])):
             out = steer_finish(i)
             if out is not None:
                 stats.update(seconds=time.perf_counter() - t_start, pieces=len(out), finished_by="steer")

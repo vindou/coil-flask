@@ -211,6 +211,12 @@ details summary { cursor: pointer; font-weight: 500; }
     <div class="scroll"><table id="hybridTable"></table></div>
   </section>
 
+  <section class="card" id="routeCard">
+    <h2>Routing: out of an enclosure through holes</h2>
+    <p class="sub" id="routeNote"></p>
+    <div class="scroll"><table id="routeTable"></table></div>
+  </section>
+
   <section class="card" id="leadCard">
     <h2>The lead inside the plan</h2>
     <p class="sub" id="leadNote"></p>
@@ -626,6 +632,14 @@ function drawHybrid() {
   $("hybridTable").innerHTML = "<tr><th>Stage</th><th class='num'>Targets remaining</th></tr>" + H.stages.map(s => `<tr><td>${s.name}</td><td class="num">${s.count}</td></tr>`).join("");
 }
 
+function drawRoute() {
+  const T = D.routing; if (!T) { $("routeCard").style.display = "none"; return; }
+  $("routeNote").textContent = "The supply loop sits inside a spherical shell that the wire may cross only through holes; the wire must end outside, pointing radially outward. Twenty targets per row, 30 s per task, every design certified against the shell and wall as well as the usual requirements. Neither method is told where the holes are, except through the fixed terminal where there is one. \"Solved by either\" is the number of tasks known to be solvable; the rest are not evidence for or against a method.";
+  let s = "<tr><th>End of the wire</th><th>Level</th><th>Environment</th><th class='num'>Planner certified</th><th class='num'>Gradient certified</th><th class='num'>Solved by either</th><th class='num'>Planner median length</th><th class='num'>Gradient median length</th></tr>";
+  for (const r of T.rows) s += `<tr><td>${r.kind}</td><td>${r.level}</td><td>${r.env}</td><td class="num">${r.chained.certified} of ${r.chained.total}</td><td class="num">${r.gradient.certified} of ${r.gradient.total}</td><td class="num">${r.any}</td><td class="num">${r.chained.length == null ? "" : fmt(r.chained.length, 2)}</td><td class="num">${r.gradient.length == null ? "" : fmt(r.gradient.length, 2)}</td></tr>`;
+  $("routeTable").innerHTML = s;
+}
+
 function drawLead() {
   const T = D.lead; if (!T) { $("leadCard").style.display = "none"; return; }
   $("leadNote").textContent = "A wire whose last tangent points radially outward runs straight into the radial lead: no bend, and the lead adds no field. Both methods are made to end that way while they plan (20 s per target), and wire and lead are then certified together. \"Prescribed terminal\" also fixes the point the wire must leave through, at distance 2.6 in a direction drawn per target." + (T.phase4 ? ` For comparison, Phase 4 corrected finished designs for a real bend afterwards and certified ${T.phase4.chained} (planner) and ${T.phase4.gradient} (gradient) of 120.` : "");
@@ -695,7 +709,7 @@ function drawTables() {
       D.methods.map(m => { const q = t.res[m.key]; return `<td>${q ? (q.solved ? "solved, " + fmt(q.seconds, 1) + " s, length " + fmt(q.length) : "not solved") : "–"}</td>`; }).join("") + "</tr>").join("");
 }
 
-function redraw() { drawTiles(); drawMethodButtons(); drawReach(); drawBars(); drawGeoButtons(); drawMetrics(); drawView(); drawClosed(); drawClosedInfo(); drawCopper(); drawRob(); drawFair(); drawChain(); drawSearch(); drawLength(); drawLF(); drawCert(); drawClutter(); drawHybrid(); drawLead(); drawPS(); drawJoint(); drawSteer(); drawJunction(); drawFlat(); drawTables(); }
+function redraw() { drawTiles(); drawMethodButtons(); drawReach(); drawBars(); drawGeoButtons(); drawMetrics(); drawView(); drawClosed(); drawClosedInfo(); drawCopper(); drawRob(); drawFair(); drawChain(); drawSearch(); drawLength(); drawLF(); drawCert(); drawClutter(); drawHybrid(); drawRoute(); drawLead(); drawPS(); drawJoint(); drawSteer(); drawJunction(); drawFlat(); drawTables(); }
 function attachDrag(cv, st, draw) {
   let drag = null;
   cv.addEventListener("pointerdown", e => { drag = [e.clientX, e.clientY, st.yaw, st.pitch]; cv.setPointerCapture(e.pointerId); });

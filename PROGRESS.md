@@ -1290,7 +1290,7 @@ The review was written against commit `4b5668c`. Its claims are treated as conje
 | R2 | What limits fixed-end steering | done (mostly the smoothness measure and the chart; with both changed, fixed-end steering certifies 93, 89, 79, 66% against 34, 16, 6, 2%) |
 | R3 | Joint steering in the planner; checkpoint | done (reach 113 to 116 of 120 against 96, certified 108 to 111 against 90; 103 from the root with no search; coils closed by steering alone on 25 of 40; tree steering edges do not pay) |
 | R4 | The lead inside the plan | done (radial end: certified 103 planner, 116 gradient, against 73 and 85; prescribed terminal: 12 against 107) |
-| R5 | Routing benchmarks | not started |
+| R5 | Routing benchmarks | done (negative for search: fixed terminal 61 of 80 gradient against 1 planner; free exit 18 against 5 of 40 at levels 1-2; nobody solves the free exit at levels 3-4) |
 | R6 | Steering as initialiser | not started |
 | R7 | Record | not started |
 
@@ -1467,3 +1467,48 @@ Code: `src/coilflat/steer.py` (end conditions on the slope alone in `connect_joi
   3. the same along a smooth world-space guide (Hermite spans cut into segments of at most 26 degrees), with guides screened by how little their own field misses the target, then with a first free-end steering piece absorbing the difference: 0 of 20. Diagnosis: guide segments are asked for more field than their length gives (K L / R^2) unless the guide's own field is right, and even when it is, segments cut from a world-space curve are poor tau-gauge problems (few usable charts, small tau rates). This is Q6's conversion problem again.
   4. tree growth aimed at the terminal, then steering or P6's multiple shooting onto the terminal state: 3 of 20, 13 of 120 in the full run (12 by shooting). This is the version reported.
 - So ending in a set (T0) suits the planner, because the set is linear in its coordinates; ending at a point does not, because a point far from the start needs several pieces and the planner has no good way to route them. This bears directly on R5, whose tasks have fixed terminals.
+
+## R5 Routing benchmarks — done
+
+Code: `src/coilflat/routing.py` (environments, obstacle distances), `src/coilflat/certify.py` (`certify_obstacles`), `src/coilflat/chain.py` (`ChainParams.finish_gate`), `experiments/r5_routing.py`; tests `tests/test_routing.py` (3 new, 69 pass); results `experiments/results/r5_routing.json`; figure `experiments/figures/routing.png`.
+
+**The family (fixed in `routing.py` before the comparison was run).** The supply loop and the junction sit inside a spherical shell, 2.25 <= |x| <= 2.45, which the wire may cross only through conical holes; the lead is radial, so the wire must end outside. Hole axes are drawn per task from a fixed seed.
+
+| Level | Environment |
+| --- | --- |
+| 1 | three holes of half-angle 22 degrees (radius about 0.9 at the shell) |
+| 2 | three holes of half-angle 13 degrees (radius about 0.5, of which 0.1 is clearance) |
+| 3 | one 13 degree hole, 90 to 150 degrees round from the junction |
+| 4 | level 3 plus a wall of twelve balls (three radial posts) across the direct way from the junction to the hole, so the wire must pass it on one side or the other |
+
+Two kinds of end: *exit* (end anywhere at |x| >= 2.65 with a radial outward tangent) and *terminal* (end at distance 2.75 on the axis of a designated hole, tangent radial). 20 targets (every sixth of the 120) times 4 levels times 2 kinds = 160 tasks. Requirements: the common ones, plus clearance 0.10 of wire and lead from shell and wall.
+
+*Honest note on "before running".* A smoke test on 2 targets per level was run to check the pipeline before the full run. The environments were not changed after it.
+
+**Certified obstacle clearance (proven, given the distance bound).** Each obstacle is a function that never exceeds the true distance to the solid and is zero exactly inside it (shell: the larger of the distance to the radial band and the distance to the wall of the hole's cone; balls: exact). A sub-arc of length at most L lies within L/2 of its midpoint, so distance(midpoint) - L/2 >= D certifies it; sub-arcs are refined until all pass, and a midpoint inside a solid is a definite failure. The lower bound and the zero set are tested against brute force on 180 points.
+
+**Methods (30 s per task, 10 single-threaded workers; neither is told where the holes are, except through the obstacle functions and the terminal).**
+- *Chained planner*: tree edges entering an obstacle (with the growth margin) are rejected; finishing by steering. Exit: the radial finish of R4, tried only from nodes whose outward ray is free (without this gate each failed attempt costs up to 0.3 s). Terminal: R4's version (tree aimed at the terminal, steering then multiple shooting onto it).
+- *Gradient method*: L-BFGS restarts (median 13 per task) with a penalty on penetration depth of wire and lead (a signed distance, so that the penalty has a gradient inside an obstacle), the end condition as a hard constraint on the last control points as in R4, a penalty for ending inside; then the exact solve, for which it gets up to 20 s more.
+- Tuning effort: both were written once and run; neither was tuned on this benchmark.
+
+**Results (checked numerically; certified = certified limits, clearance and obstacle clearance, end condition met, whole-wire Biot-Savart error under 1e-6).**
+
+| End | Level | Planner certified | Gradient certified | Solved by either | Median length (planner / gradient) |
+| --- | --- | --- | --- | --- | --- |
+| exit | 1 | 3 of 20 | 8 of 20 | 10 | 5.8 / 6.6 |
+| exit | 2 | 2 of 20 | 10 of 20 | 10 | 10.4 / 6.1 |
+| exit | 3 | 0 | 0 | 0 | |
+| exit | 4 | 0 | 0 | 0 | |
+| terminal | 1 | 0 of 20 | 17 of 20 | 17 | – / 7.2 |
+| terminal | 2 | 1 of 20 | 19 of 20 | 19 | 4.4 / 6.9 |
+| terminal | 3 | 0 of 20 | 14 of 20 | 14 | – / 9.1 |
+| terminal | 4 | 0 of 20 | 11 of 20 | 11 | – / 9.5 |
+
+- Fixed terminal: gradient 61 of 80, planner 1. The gradient method passes the single far hole and the wall once its last control point is pinned beyond the hole. Its restarts cope with the side choice at level 4 (11 of 20).
+- Free exit, levels 1 and 2: gradient 18 of 40, planner 5; the planner solves 2 tasks the gradient method misses. On the 4 tasks both certify, planner length 7.1 against 4.2.
+- Free exit, levels 3 and 4: no method solves any of the 40 tasks. They are not evidence either way; they say that without a terminal neither uninformed method finds one narrow hole on the far side in 30 s. (The gradient method solves the same environments when the terminal tells it where the hole is.)
+- Gradient designs found but not certified: 15 (13 on wire clearance: 8 undecided, 5 definite; 1 limits; 1 obstacle margin undecided). Planner: none. Worst certified whole-wire field error 5e-7; least certified obstacle margin 0.100.
+- Why the planner fails here: its unsolved tasks produced only 5 rejected candidates in total. It almost never reaches a finishing attempt: the tree does not bring a node under a hole with the field already close to the target, and (R4) it has no good way to end at a point.
+
+**Answer to the milestone's question.** On this family search does not pay. The topology (which hole, which side of the wall) is handled by the gradient method's random restarts, and the planner's weakness at reaching a prescribed place outweighs any benefit of sampling. This agrees with Q5 (scattered balls) and extends it to environments with real passages. It is a statement about this planner and this family, 20 targets per cell.

@@ -368,6 +368,39 @@ def lead_results():
     return out
 
 
+def routing_results():
+    """R5: routing benchmark."""
+    d = load("r5_routing.json")
+    if not d:
+        return None
+    names = {"chained": "Chained planner", "gradient": "Gradient spline optimisation"}
+    kinds = {"exit": "Exit anywhere outside", "terminal": "Fixed terminal"}
+    levels = {1: "three wide holes", 2: "three narrow holes", 3: "one narrow hole, far side", 4: "one narrow hole behind a wall"}
+    key = lambda r: (r["kind"], r["level"], r["idx"])
+    cert = {m: {key(r) for r in v if r.get("certified")} for m, v in d.items()}
+    rows = []
+    for kind in kinds:
+        for lv in levels:
+            row = dict(kind=kinds[kind], level=lv, env=levels[lv])
+            anyone = set()
+            for m in names:
+                g = [r for r in d.get(m, []) if r["kind"] == kind and r["level"] == lv]
+                c = [r for r in g if r.get("certified")]
+                row[m] = dict(total=len(g), certified=len(c), found=sum(r["solved"] for r in g),
+                              seconds=float(np.median([r["seconds"] for r in c])) if c else None,
+                              length=float(np.median([r["length"] for r in c])) if c else None)
+                anyone |= {key(r) for r in c}
+            row["any"] = len(anyone)
+            rows.append(row)
+    designs = []
+    for m in names:
+        for r in d.get(m, []):
+            if r.get("certified") and len(designs) < 8 and not any(x["method"] == names[m] and x["level"] == r["level"] and x["kind"] == kinds[r["kind"]] for x in designs):
+                designs.append(dict(method=names[m], kind=kinds[r["kind"]], level=r["level"], idx=r["idx"], points=rnd(r["points"]), env=r["env"],
+                                    end=r["end"], length=round(r["length"], 2)))
+    return dict(rows=rows, designs=designs, shell=[2.25, 2.45])
+
+
 def length_fair():
     """Q3: both methods shortened by the same procedure."""
     d = load("q3_length.json")
@@ -622,6 +655,7 @@ def gather():
         joint=joint_results(),
         planner_steering=planner_steering(),
         lead=lead_results(),
+        routing=routing_results(),
         length_fair=length_fair(),
         certify=certify_results(),
         clutter=clutter_results(),
@@ -1302,6 +1336,52 @@ def figures(d=None):
         ax3.set_box_aspect((1, 1, 1))
         fig.tight_layout()
         fig.savefig(os.path.join(FIG, "lead_planned.png"))
+        plt.close(fig)
+
+    # 21. routing benchmark
+    RT = d.get("routing")
+    if RT:
+        fig = plt.figure(figsize=(12.5, 4.2))
+        ax = fig.add_subplot(1, 2, 1)
+        y = np.arange(len(RT["rows"]))[::-1]
+        ax.barh(y + 0.2, [r["chained"]["certified"] for r in RT["rows"]], height=0.38, color=SERIES["chain"], label="chained planner")
+        ax.barh(y - 0.2, [r["gradient"]["certified"] for r in RT["rows"]], height=0.38, color=SERIES["grad"], label="gradient")
+        for yy, r in zip(y, RT["rows"]):
+            ax.text(r["chained"]["certified"] + 0.3, yy + 0.2, str(r["chained"]["certified"]), va="center", fontsize=7, color=INK)
+            ax.text(r["gradient"]["certified"] + 0.3, yy - 0.2, str(r["gradient"]["certified"]), va="center", fontsize=7, color=INK)
+        ax.set_yticks(y)
+        ax.set_yticklabels([f"{r['kind']}: {r['env']}" for r in RT["rows"]], fontsize=7)
+        ax.set_xlim(0, 22)
+        ax.axvline(20, color=INK, linewidth=0.8, linestyle="--")
+        ax.set_xlabel("tasks certified of 20")
+        ax.legend(frameon=False, fontsize=7, loc="upper center", bbox_to_anchor=(0.4, -0.12), ncol=2)
+        ax.set_title("Routing through a shell with holes, 30 s per task", fontsize=9, color=INK)
+        for s_ in ("top", "right"):
+            ax.spines[s_].set_visible(False)
+        pick = next((x for x in RT["designs"] if x["method"].startswith("Gradient") and x["level"] == 4), RT["designs"][0] if RT["designs"] else None)
+        if pick:
+            ax3 = fig.add_subplot(1, 2, 2, projection="3d")
+            th = np.linspace(0, 2 * np.pi, 200)
+            ax3.plot(2 * np.sin(th), 0 * th, 2 * np.cos(th), color=INK2, linewidth=1)
+            rr = np.random.default_rng(0)
+            u = rr.normal(size=(2500, 3))
+            u /= np.linalg.norm(u, axis=1)[:, None]
+            axes_ = np.array(pick["env"]["axes"])
+            solid = np.all(np.arccos(np.clip(u @ axes_.T, -1, 1)) >= pick["env"]["alpha"], axis=1)
+            sh = 2.35 * u[solid]
+            ax3.scatter(sh[:, 0], sh[:, 1], sh[:, 2], s=1, color=GRID, alpha=0.6)
+            if pick["env"]["balls"]:
+                B_ = np.array(pick["env"]["balls"])
+                ax3.scatter(B_[:, 0], B_[:, 1], B_[:, 2], s=120, color=SERIES["seg"], alpha=0.5)
+            P_ = np.array(pick["points"])
+            ax3.plot(P_[:, 0], P_[:, 1], P_[:, 2], color=SERIES["grad"] if pick["method"].startswith("Gradient") else SERIES["chain"], linewidth=2)
+            e = np.array(pick["end"])
+            ax3.plot(*np.outer(np.linspace(1, 1.3, 2), e).T, color=INK, linewidth=1.2, linestyle="--")
+            ax3.scatter([0], [0], [0], color=INK, s=20)
+            ax3.set_title(f"{pick['method']}, level {pick['level']}, {pick['kind'].lower()}: shell (dots), wall (orange), wire, lead (dashed)", fontsize=7, color=INK)
+            ax3.set_box_aspect((1, 1, 1))
+        fig.tight_layout()
+        fig.savefig(os.path.join(FIG, "routing.png"))
         plt.close(fig)
 
     print("wrote figures to", FIG, ":", sorted(os.listdir(FIG)))

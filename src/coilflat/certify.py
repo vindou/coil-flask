@@ -320,6 +320,39 @@ def certify_clearance_refined(span_list, tail_fn=None, per_span=(20, 40, 80, 160
     return out
 
 
+def certify_obstacles(span_list, distance, D=0.10, tail=None, tail_step=None, per_span=(20, 40, 80, 160, 320), max_arcs=6000):
+    """Certified clearance D of a wire from fixed obstacles given by `distance`, a function of
+    points (N, 3) that never exceeds the true distance to the obstacles and is zero inside them.
+    A sub-arc with midpoint m and length at most L lies within L / 2 of m, so distance(m) - L / 2 >= D
+    certifies it.  `tail` (points at most tail_step apart, e.g. the lead) is certified the same way.
+    Returns dict(status = "pass" | "fail" | "undecided", why, margin): "fail" when a midpoint or a
+    tail point is inside an obstacle."""
+    out = dict(status="pass", why="", margin=np.inf)
+    if tail is not None:
+        dt = distance(tail)
+        if np.any(dt <= 0.0):
+            return dict(status="fail", why="lead-obstacle", margin=0.0)
+        out["margin"] = float((dt - 0.5 * tail_step).min())
+        if out["margin"] < D:
+            return dict(status="undecided", why="lead-obstacle", margin=out["margin"])
+    res = None
+    for n in per_span:
+        mids, Lhi, _ = subarcs(span_list, n)
+        if len(mids) > max_arcs and res is not None:
+            break
+        if not np.all(np.isfinite(Lhi)):
+            return dict(status="undecided", why="length bound", margin=-np.inf)
+        d = distance(mids)
+        if np.any(d <= 0.0):
+            return dict(status="fail", why="wire-obstacle", margin=0.0)
+        m = float((d - 0.5 * Lhi).min())
+        res = dict(status="pass" if m >= D else "undecided", why="" if m >= D else "wire-obstacle", margin=min(m, out["margin"]),
+                   subarcs=len(mids))
+        if res["status"] == "pass":
+            return res
+    return res
+
+
 # ------------------------------------------------------------ the lead
 
 def radial_lead(end, lead_to=6.0, step=0.005):
