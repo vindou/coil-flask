@@ -53,6 +53,16 @@ class ChainParams:
     steer_knots: int = 6
     max_steers: int = 4000          # connections solved per tree
     shoot_fallback: bool = True     # keep the shooting attempt as well
+    steer_mode: str = "two-stage"   # R3: "two-stage" (Phase 4), "joint", or "reweighted" (joint, then curvature-weighted rounds)
+    steer_rounds: int = 4           # reweighted rounds per connection in "reweighted" mode
+    p_steer_edge: float = 0.0       # R3: chance that a field-aimed expansion is re-solved by steering onto the sampled state
+    steer_edge_kind: str = "free"   # "free": a steering edge with a free end whose field step points at the aim;
+                                    # "state": land on the sampled child's state with its field moved toward the aim
+    steer_edge_step: float = 0.15   # "free": largest field step of one steering edge
+    steer_edge_frac: float = 0.3    # "state": the field is moved by at most this fraction of the sampled edge's own field
+    steer_edge_knots: int = 5
+    steer_edge_kappa: float = 0.8   # bend margin of a steering edge (the tree's own edges use margin_kappa = 0.5,
+                                    # which rejects nearly every steering edge)
     aim_radius: float = 2.0         # random field aims: ball of this many max(|target|, 0.15) around the target
 
 
@@ -262,10 +272,76 @@ def plan_chain(root_chart, root, target, lim=None, rng=None, par=None, K=1.0):
     stats = dict(nodes=1, edges_tried=0, edges_valid=0, attempts=0, switches_tried=0, switches_made=0,
                  best_field_distance=fdist[0])
 
+    steered = [False]               # node reached through a steering edge (not constant-P'' edges: no shooting)
+
     def add(**kw):
+        st = bool(kw.pop("steered", False)) or (kw["parent"] >= 0 and steered[kw["parent"]])
+        steered.append(st)
         for k, v in kw.items():
             N[k].append(v)
         return len(N["tau"]) - 1
+
+    def edge_clear(a, edge, Le, n_samples):
+        """Clearance of a new edge from node a against the obstacles and its ancestors: (ok, samp)."""
+        ch = charts[N["chart"][a]]
+        ts = np.linspace(edge.taus[0], edge.taus[-1], n_samples + 1)[1:]
+        xw = ch.to_world(edge.wire(ts, order=0)[:, :, 0])
+        arcs = N["L"][a] + Le * np.arange(1, n_samples + 1) / n_samples
+        ok = clr.points_ok(xw, arcs, Dg)
+        j = a
+        while ok and j > 0:
+            sj = N["samp"][j]
+            if sj is not None:
+                ok, npairs = clr.pairs_ok(xw, arcs, ts, N["chart"][a], sj[0], sj[1], sj[2], sj[3], Dg, width)
+                stats["clearance_pairs"] = stats.get("clearance_pairs", 0) + npairs
+            j = N["parent"][j]
+        return ok, (xw, arcs, ts, N["chart"][a])
+
+    def steer_edge(a, child, aim):
+        """Re-solve the sampled edge a -> child by steering: same end state, field
+        moved toward the world field `aim` by at most par.steer_edge_step.
+        Returns (interior node dicts, final node dict) or None."""
+        ch = charts[N["chart"][a]]
+        d = aim - child["F"]
+        nd = np.linalg.norm(d)
+        if nd < 1e-9:
+            return None
+        stats["steer_edges_tried"] = stats.get("steer_edges_tried", 0) + 1
+        glim = Limits(grow.R_min, grow.R_max, lim.kappa_max * par.steer_edge_kappa)
+        if par.steer_edge_kind == "state":
+            step = par.steer_edge_frac * float(np.linalg.norm(child["F"] - N["F"][a]))
+            Fnew = child["F"] + d * min(1.0, step / nd)
+            kn = np.linspace(N["tau"][a], child["tau"], par.steer_edge_knots)
+            br, _ = steer_mod.connect_best(kn, N["P"][a], N["dP"][a], ch.field_to_chart(Fnew - N["F"][a]), glim, P1=child["P"],
+                                           dP1=child["dP"], K=K, rounds=par.steer_rounds, per_interval=12, rho_max=par.rho_max)
+        else:
+            d0 = aim - N["F"][a]
+            n0 = np.linalg.norm(d0)
+            if n0 < 1e-9:
+                return None
+            sx = rng.uniform(0.2, 0.9)
+            t_end = N["tau"][a] * (1.0 + sx) if N["dirn"][a] > 0 else N["tau"][a] / (1.0 + sx)
+            kn = np.linspace(N["tau"][a], t_end, par.steer_edge_knots)
+            br, _ = steer_mod.connect_best(kn, N["P"][a], N["dP"][a], ch.field_to_chart(d0 * min(1.0, par.steer_edge_step / n0)), glim,
+                                           K=K, rounds=par.steer_rounds, per_interval=12, rho_max=par.rho_max)
+        if br is None:
+            return None
+        subs = [TauBranch(br.taus[k:k + 2], br.P[k:k + 2], br.dP[k:k + 2]) for k in range(len(kn) - 1)]
+        Ls = np.cumsum([e.axial_and_length(K)[1] for e in subs])
+        samp = None
+        if clr is not None:
+            ok, samp = edge_clear(a, br, Ls[-1], par.edge_samples * (len(kn) - 1))
+            if not ok:
+                stats["clearance_rejected_edges"] = stats.get("clearance_rejected_edges", 0) + 1
+                return None
+        Fs = N["F"][a] + np.cumsum([ch.field_to_world(e.field(K)) for e in subs], axis=0)
+        nodes = []
+        for k in range(1, len(kn)):
+            xb, _ = world_state(ch, br.taus[k], br.P[k], br.dP[k], N["dirn"][a])
+            nodes.append(dict(tau=float(br.taus[k]), P=br.P[k].copy(), dP=br.dP[k].copy(), F=Fs[k - 1], L=N["L"][a] + Ls[k - 1], x=xb,
+                              acc=np.zeros(2), samp=samp if k == len(kn) - 1 else None))
+        stats["steer_edges_made"] = stats.get("steer_edges_made", 0) + 1
+        return nodes[:-1], nodes[-1]
 
     def children(a, extra_controls=()):
         """Valid propagations from node a in its chart."""
@@ -292,21 +368,10 @@ def plan_chain(root_chart, root, target, lim=None, rng=None, par=None, K=1.0):
             Le = edge.axial_and_length(K)[1]
             samp = None
             if clr is not None:
-                ts = np.linspace(N["tau"][a], tb, par.edge_samples + 1)[1:]
-                xw = ch.to_world(edge.wire(ts, order=0)[:, :, 0])
-                arcs = N["L"][a] + Le * np.arange(1, par.edge_samples + 1) / par.edge_samples
-                ok = clr.points_ok(xw, arcs, Dg)
-                j = a
-                while ok and j > 0:
-                    sj = N["samp"][j]
-                    if sj is not None:
-                        ok, npairs = clr.pairs_ok(xw, arcs, ts, N["chart"][a], sj[0], sj[1], sj[2], sj[3], Dg, width)
-                        stats["clearance_pairs"] = stats.get("clearance_pairs", 0) + npairs
-                    j = N["parent"][j]
+                ok, samp = edge_clear(a, edge, Le, par.edge_samples)
                 if not ok:
                     stats["clearance_rejected_edges"] = stats.get("clearance_rejected_edges", 0) + 1
                     continue
-                samp = (xw, arcs, ts, N["chart"][a])
             stats["edges_valid"] += 1
             fe = edge.field(K)
             xb, _ = world_state(ch, tb, Pb, dPb, N["dirn"][a])
@@ -384,9 +449,17 @@ def plan_chain(root_chart, root, target, lim=None, rng=None, par=None, K=1.0):
                 break
             t_end = N["tau"][i] * (1.0 + s) if N["dirn"][i] > 0 else N["tau"][i] / (1.0 + s)
             stats["steer_tried"] = stats.get("steer_tried", 0) + 1
-            br, info = steer_mod.connect(np.linspace(N["tau"][i], t_end, par.steer_knots), N["P"][i], N["dP"][i], fc, K=K)
-            if info["residual"] > 1e-8 or np.abs(br.P).max() > 2.5 or not br.limits_ok(lim, per_interval=FINAL_SAMPLES):
-                continue
+            kn = np.linspace(N["tau"][i], t_end, par.steer_knots)
+            if par.steer_mode == "reweighted":
+                br, _ = steer_mod.connect_best(kn, N["P"][i], N["dP"][i], fc, lim, K=K, rounds=par.steer_rounds,
+                                               per_interval=FINAL_SAMPLES, rho_max=2.5)
+                if br is None:
+                    continue
+            else:
+                fn = steer_mod.connect_joint if par.steer_mode == "joint" else steer_mod.connect
+                br, info = fn(kn, N["P"][i], N["dP"][i], fc, K=K)
+                if br is None or info["residual"] > 1e-8 or np.abs(br.P).max() > 2.5 or not br.limits_ok(lim, per_interval=FINAL_SAMPLES):
+                    continue
             cands.append((br.axial_and_length(K)[1], br))
         stats["steer_valid"] = stats.get("steer_valid", 0) + len(cands)
         for _, br in sorted(cands, key=lambda c: c[0]):
@@ -416,6 +489,7 @@ def plan_chain(root_chart, root, target, lim=None, rng=None, par=None, K=1.0):
             break
         u = rng.random()
         F = np.array(N["F"])[open_idx]
+        aim = None
         if u < par.greedy:
             aim = target
             a = int(open_idx[rng.choice(np.argsort(np.linalg.norm(F - aim, axis=1))[: par.top_k])])
@@ -447,9 +521,19 @@ def plan_chain(root_chart, root, target, lim=None, rng=None, par=None, K=1.0):
         best = min(ch_list, key=key)
         if src != a:
             stats["switches_made"] += 1
+        made = None
+        if par.p_steer_edge and aim is not None and rng.random() < par.p_steer_edge:
+            made = steer_edge(src, best, aim)
+        if made is not None:
+            for nd_ in made[0]:
+                src = add(chart=N["chart"][src], tau=nd_["tau"], P=nd_["P"], dP=nd_["dP"], dirn=N["dirn"][src], parent=src, is_root=False,
+                          pieces=N["pieces"][src], F=nd_["F"], L=nd_["L"], fails=par.close_after, acc=nd_["acc"], x=nd_["x"], samp=None,
+                          steered=True)
+                fdist.append(float(np.linalg.norm(nd_["F"] - target)))
+            best = made[1]
         i = add(chart=N["chart"][src], tau=best["tau"], P=best["P"], dP=best["dP"], dirn=N["dirn"][src], parent=src,
                 is_root=False, pieces=N["pieces"][src], F=best["F"], L=best["L"], fails=0, acc=best["acc"], x=best["x"],
-                samp=best["samp"])
+                samp=best["samp"], steered=made is not None)
         fdist.append(float(np.linalg.norm(best["F"] - target)))
         stats["nodes"] = i + 1
         stats["best_field_distance"] = min(stats["best_field_distance"], fdist[-1])
@@ -458,7 +542,7 @@ def plan_chain(root_chart, root, target, lim=None, rng=None, par=None, K=1.0):
             if out is not None:
                 stats.update(seconds=time.perf_counter() - t_start, pieces=len(out), finished_by="steer")
                 return out, stats
-        if (par.shoot_fallback and fdist[-1] < par.attempt_radius and fdist[-1] <= par.gate_per_length * best["L"]
+        if (par.shoot_fallback and not steered[i] and fdist[-1] < par.attempt_radius and fdist[-1] <= par.gate_per_length * best["L"]
                 and stats["attempts"] < par.max_attempts):
             if par.lead_precheck or par.lead_min_radial > -1.5:
                 pre = pieces_to(i)
@@ -505,7 +589,7 @@ def plan_chain_restarts(root_chart, root, target, lim=None, rng=None, par=None, 
         for k in ("nodes", "attempts", "switches_tried", "switches_made"):
             total[k] += st[k]
         for k in ("rejected_by_accept", "clearance_pairs", "clearance_rejected_edges", "edges_tried", "lead_skipped",
-                  "steer_tried", "steer_valid", "steer_rejected_by_accept"):
+                  "steer_tried", "steer_valid", "steer_rejected_by_accept", "steer_edges_tried", "steer_edges_made"):
             total[k] = total.get(k, 0) + st.get(k, 0)
         total["best_field_distance"] = min(total["best_field_distance"], st["best_field_distance"])
         if out is not None:

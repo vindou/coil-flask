@@ -311,6 +311,35 @@ def joint_results():
                 worst_biot_savart=d["worst_biot_savart"], examples=d["examples"][:12])
 
 
+def planner_steering():
+    """R3: steering variants inside the planner, and closing a coil by steering."""
+    p, c = load("r3_planner.json"), load("r3_closed.json")
+    if not p:
+        return None
+    names = {"two-stage": "Two-stage finishing edge (Phase 4)", "joint": "Joint finishing edge",
+             "reweighted": "Joint with curvature-weighted rounds",
+             "reweighted+edges": "The same, plus free-end steering edges in the tree",
+             "reweighted+state edges": "The same, plus steering onto sampled states in the tree"}
+    rows = []
+    for k, nm in names.items():
+        if k not in p:
+            continue
+        v = p[k]
+        s_ = [r for r in v if r["solved"]]
+        rows.append(dict(name=nm, total=len(v), solved=len(s_), certified=sum(bool(r.get("certified")) for r in s_),
+                         root=sum(r["finished_by"] == "steer-root" for r in s_), seconds=float(np.median([r["seconds"] for r in s_])),
+                         mean_seconds=float(np.mean([r["seconds"] for r in v])), length=float(np.median([r["length"] for r in s_])),
+                         edges_made=sum(r["steer_edges_made"] for r in v), edges_tried=sum(r["steer_edges_tried"] for r in v)))
+    out = dict(rows=rows)
+    if c and "ring_summary" in c:
+        out["ring"] = c["ring_summary"]
+        out["tail"] = c.get("summary")
+        out["ring_designs"] = [dict(label=f"task {r['idx']}", pieces=[g["points"] for g in r["geometry"]], length=round(r["length"], 2),
+                                    circle=round(r["circle_length"], 2), kmax=round(r["max_curvature"], 2), attempts=r["attempts"])
+                               for r in c["ring_records"] if r["closed"]][:6]
+    return out
+
+
 def length_fair():
     """Q3: both methods shortened by the same procedure."""
     d = load("q3_length.json")
@@ -563,6 +592,7 @@ def gather():
         length=length_results(),
         steer=steer_results(),
         joint=joint_results(),
+        planner_steering=planner_steering(),
         length_fair=length_fair(),
         certify=certify_results(),
         clutter=clutter_results(),
@@ -1166,6 +1196,41 @@ def figures(d=None):
         fig.suptitle(f"Joint steering on {JT['n']} reference pieces, certified checks", fontsize=9, color=INK)
         fig.tight_layout()
         fig.savefig(os.path.join(FIG, "joint_steering.png"))
+        plt.close(fig)
+
+    # 19. steering in the planner, and a coil closed by steering
+    PS = d.get("planner_steering")
+    if PS:
+        fig = plt.figure(figsize=(12.5, 4.0))
+        ax = fig.add_subplot(1, 2, 1)
+        y = np.arange(len(PS["rows"]))[::-1]
+        ax.barh(y + 0.19, [r["solved"] for r in PS["rows"]], height=0.36, color=SERIES["chain"], label="meets the common requirements (sampled)")
+        ax.barh(y - 0.19, [r["certified"] for r in PS["rows"]], height=0.36, color=SERIES["grad"], label="certified")
+        for yy, r in zip(y, PS["rows"]):
+            ax.text(r["solved"] + 1, yy + 0.19, str(r["solved"]), va="center", fontsize=7, color=INK)
+            ax.text(r["certified"] + 1, yy - 0.19, str(r["certified"]), va="center", fontsize=7, color=INK)
+        ax.set_yticks(y)
+        ax.set_yticklabels([r["name"] for r in PS["rows"]], fontsize=7)
+        ax.set_xlim(0, 135)
+        ax.axvline(120, color=INK, linewidth=0.8, linestyle="--")
+        ax.set_xlabel("targets solved of 120")
+        ax.legend(frameon=False, fontsize=7, loc="upper center", bbox_to_anchor=(0.4, -0.12), ncol=2)
+        ax.set_title("Chained planner by kind of steering edge", fontsize=9, color=INK)
+        for s_ in ("top", "right"):
+            ax.spines[s_].set_visible(False)
+        if PS.get("ring_designs"):
+            ax3 = fig.add_subplot(1, 2, 2, projection="3d")
+            dsg = PS["ring_designs"][0]
+            cols = [SERIES["chain"], SERIES["grad"], SERIES["seg"], SERIES["tau"]]
+            for i, pts in enumerate(dsg["pieces"]):
+                P_ = np.array(pts)
+                ax3.plot(P_[:, 0], P_[:, 1], P_[:, 2], color=cols[i % 4], linewidth=2)
+            ax3.scatter([0], [0], [0], color=INK, s=20)
+            ax3.set_title(f"Coil closed by {len(dsg['pieces'])} steering solves ({dsg['label']}): length {dsg['length']} against circle {dsg['circle']}",
+                          fontsize=8, color=INK)
+            ax3.set_box_aspect((1, 1, 1))
+        fig.tight_layout()
+        fig.savefig(os.path.join(FIG, "planner_steering.png"))
         plt.close(fig)
 
     print("wrote figures to", FIG, ":", sorted(os.listdir(FIG)))

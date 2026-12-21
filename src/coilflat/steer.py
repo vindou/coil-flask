@@ -312,3 +312,78 @@ def connect_reweighted(taus, P0, dP0, field, P1=None, dP1=None, K=1.0, rounds=3,
         H = smooth_matrix(taus, weight=geometric_weight(br, peak=peak, kappa_ref=kappa_ref))
         out.append(connect_joint(taus, P0, dP0, field, P1=P1, dP1=dP1, K=K, H=H))
     return out
+
+
+# ---------------------------------------------------------------- the working primitive (Phase 5, R2/R3)
+
+def _within(br, lim, per_interval, rho_max=None):
+    if br is None or not (np.all(np.isfinite(br.P)) and np.all(np.isfinite(br.dP))):
+        return False
+    if rho_max is not None and np.abs(br.P).max() > rho_max:
+        return False
+    with np.errstate(all="ignore"):
+        return bool(br.limits_ok(lim, per_interval=per_interval))
+
+
+def connect_best(taus, P0, dP0, field, lim, P1=None, dP1=None, K=1.0, rounds=4, peak=1.0, per_interval=200, rho_max=None):
+    """Joint steering, then up to `rounds` reweighted rounds; the first
+    solution within `lim` (sampled at `per_interval` per knot interval) is
+    returned, else None.  Returns (TauBranch or None, number of solves)."""
+    br, info = connect_joint(taus, P0, dP0, field, P1=P1, dP1=dP1, K=K)
+    n = 1
+    for r in range(rounds + 1):
+        if br is None or not info["ok"] or not np.all(np.isfinite(br.P)):
+            return None, n
+        if _within(br, lim, per_interval, rho_max):
+            return br, n
+        if r == rounds:
+            break
+        H = smooth_matrix(taus, weight=geometric_weight(br, peak=peak, kappa_ref=lim.kappa_max))
+        br, info = connect_joint(taus, P0, dP0, field, P1=P1, dP1=dP1, K=K, H=H)
+        n += 1
+    return None, n
+
+
+def candidate_charts(x0, x1, rng, n=12, spread=0.6, first=None):
+    """Chart axes for a connection between world points x0 and x1: the mean
+    direction of the two, then axes scattered about it; `first` (a Chart) is tried before them."""
+    from .charts import Chart
+    mid = x0 / np.linalg.norm(x0) + x1 / np.linalg.norm(x1)
+    if np.linalg.norm(mid) < 1e-6:
+        mid = np.cross(x0, rng.normal(size=3))
+    mid = mid / np.linalg.norm(mid)
+    out = [first] if first is not None else []
+    out.append(Chart(mid))
+    # axes beyond either end: for an arc about A, tau rises and falls in a chart centred between the ends,
+    # and is monotone only in a chart whose axis lies off to one side (PROGRESS.md P6, R3)
+    e0, e1 = x0 / np.linalg.norm(x0), x1 / np.linalg.norm(x1)
+    side = [Chart(e0 + c * (e1 - e0)) for c in (1.6, -0.6, 2.4, -1.4) if np.linalg.norm(e0 + c * (e1 - e0)) > 1e-6]
+    rand = [Chart(mid + spread * rng.normal(size=3)) for _ in range(n)]
+    mixed = [c for pair in zip(side, rand) for c in pair] + rand[len(side):]
+    out += mixed[:max(0, n - 1)]
+    return out
+
+
+def connect_world(x0, t0, x1, t1, field, lim, rng, K=1.0, knots=12, rounds=4, peak=1.0, n_charts=12, first=None,
+                  min_rate=0.02, min_span=1.05, rho_max=3.0, per_interval=200, accept=None):
+    """A wire from world state (x0, t0) to world state (x1, t1) (points and unit
+    tangents in the direction of travel) whose field at A is `field` (world
+    frame), within `lim`.  Tries `connect_best` in several charts.  Returns
+    (chart, TauBranch, info) or (None, None, info)."""
+    info = dict(charts_usable=0, solves=0)
+    for ch in candidate_charts(np.asarray(x0, float), np.asarray(x1, float), rng, n_charts, first=first):
+        try:
+            r0, r1 = ch.root(x0, t0), ch.root(x1, t1)
+        except ValueError:
+            continue
+        if r0[3] != r1[3] or (r1[0] - r0[0]) * r0[3] <= 0 or min(r0[4], r1[4]) < min_rate:
+            continue
+        if max(r0[0], r1[0]) / min(r0[0], r1[0]) < min_span:
+            continue
+        info["charts_usable"] += 1
+        br, n = connect_best(np.linspace(r0[0], r1[0], knots), r0[1], r0[2], ch.field_to_chart(field), lim, P1=np.asarray(r1[1]),
+                             dP1=np.asarray(r1[2]), K=K, rounds=rounds, peak=peak, per_interval=per_interval, rho_max=rho_max)
+        info["solves"] += n
+        if br is not None and (accept is None or accept(ch, br)):
+            return ch, br, info
+    return None, None, info

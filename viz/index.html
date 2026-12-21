@@ -211,6 +211,13 @@ details summary { cursor: pointer; font-weight: 500; }
     <div class="scroll"><table id="hybridTable"></table></div>
   </section>
 
+  <section class="card" id="psCard">
+    <h2>Steering inside the planner, and a coil closed by steering</h2>
+    <p class="sub" id="psNote"></p>
+    <div class="scroll"><table id="psTable"></table></div>
+    <p class="sub" id="psRing"></p>
+  </section>
+
   <section class="card" id="jointCard">
     <h2>Joint steering: both coordinates solved together</h2>
     <p class="sub" id="jointNote"></p>
@@ -613,6 +620,16 @@ function drawHybrid() {
   $("hybridTable").innerHTML = "<tr><th>Stage</th><th class='num'>Targets remaining</th></tr>" + H.stages.map(s => `<tr><td>${s.name}</td><td class="num">${s.count}</td></tr>`).join("");
 }
 
+function drawPS() {
+  const T = D.planner_steering; if (!T) { $("psCard").style.display = "none"; return; }
+  $("psNote").textContent = "The 120 targets under the common requirements, 20 s each. Only the solver of the steering edge changes between rows. \"From the root\" counts targets solved by one steering connection straight from the supply loop, with no search.";
+  let s = "<tr><th>Steering edge</th><th class='num'>Solved</th><th class='num'>Certified</th><th class='num'>From the root</th><th class='num'>Median time, solved (s)</th><th class='num'>Mean time, all (s)</th><th class='num'>Median length</th><th class='num'>Tree steering edges kept</th></tr>";
+  for (const r of T.rows) s += `<tr><td>${r.name}</td><td class="num">${r.solved} of ${r.total}</td><td class="num">${r.certified}</td><td class="num">${r.root}</td><td class="num">${fmt(r.seconds, 2)}</td><td class="num">${fmt(r.mean_seconds, 1)}</td><td class="num">${fmt(r.length, 2)}</td><td class="num">${r.edges_tried ? r.edges_made + " of " + r.edges_tried : ""}</td></tr>`;
+  $("psTable").innerHTML = s;
+  const R = T.ring;
+  $("psRing").textContent = R ? `Closing a coil: twelve steering connections through waypoints on the nominal circle close ${R.closed} of ${R.tasks} coils (${R.first_attempt} at the first attempt, median ${fmt(R.median_seconds, 1)} s), with certified limits and a median length of ${fmt(R.median_length_over_circle, 2)} times the circle. Replacing only the tail of a searched chain still closes ${T.tail ? T.tail.tasks_closed : 0} of ${T.tail ? T.tail.connections : 0} connections: those ask for a median of ${T.tail ? fmt(T.tail.asked_over_chord_bound_median, 1) : ""} times the field a wire that short can give.` : "";
+}
+
 function drawJoint() {
   const T = D.joint; if (!T) { $("jointCard").style.display = "none"; return; }
   $("jointNote").textContent = `The same ${T.n} reference pieces as below, eight knots, judged by the certified check. The two-stage solve fixes one coordinate before it looks at the axial field; the joint solve finds the smoothest pair that meets everything, by one eigendecomposition and a one-variable root search. Columns give the share of connections within the limits for each size of field change; the last columns give the median peak curvature (the limit is 10). The outside review's prototype figures are reproduced exactly. Further rows keep the same solve and change what it minimises (a weight that approximates the wire's physical curvature, recomputed from the previous solution) or the chart the connection is posed in. The reference row is a slow general optimiser in the original chart: where it finds a curve, the connection is known to be possible.`;
@@ -664,7 +681,7 @@ function drawTables() {
       D.methods.map(m => { const q = t.res[m.key]; return `<td>${q ? (q.solved ? "solved, " + fmt(q.seconds, 1) + " s, length " + fmt(q.length) : "not solved") : "–"}</td>`; }).join("") + "</tr>").join("");
 }
 
-function redraw() { drawTiles(); drawMethodButtons(); drawReach(); drawBars(); drawGeoButtons(); drawMetrics(); drawView(); drawClosed(); drawClosedInfo(); drawCopper(); drawRob(); drawFair(); drawChain(); drawSearch(); drawLength(); drawLF(); drawCert(); drawClutter(); drawHybrid(); drawJoint(); drawSteer(); drawJunction(); drawFlat(); drawTables(); }
+function redraw() { drawTiles(); drawMethodButtons(); drawReach(); drawBars(); drawGeoButtons(); drawMetrics(); drawView(); drawClosed(); drawClosedInfo(); drawCopper(); drawRob(); drawFair(); drawChain(); drawSearch(); drawLength(); drawLF(); drawCert(); drawClutter(); drawHybrid(); drawPS(); drawJoint(); drawSteer(); drawJunction(); drawFlat(); drawTables(); }
 function attachDrag(cv, st, draw) {
   let drag = null;
   cv.addEventListener("pointerdown", e => { drag = [e.clientX, e.clientY, st.yaw, st.pitch]; cv.setPointerCapture(e.pointerId); });

@@ -1288,7 +1288,7 @@ The review was written against commit `4b5668c`. Its claims are treated as conje
 | R0 | Reproduce the review | done (crash reproduced and fixed; sequential column confirmed exactly, also under certified checks) |
 | R1 | Joint steering | done (review's figures reproduced exactly under certified checks: fixed end 34.0% against 18.7% at 0.02; still 1.7% at 0.20) |
 | R2 | What limits fixed-end steering | done (mostly the smoothness measure and the chart; with both changed, fixed-end steering certifies 93, 89, 79, 66% against 34, 16, 6, 2%) |
-| R3 | Joint steering in the planner; checkpoint | not started |
+| R3 | Joint steering in the planner; checkpoint | done (reach 113 to 116 of 120 against 96, certified 108 to 111 against 90; 103 from the root with no search; coils closed by steering alone on 25 of 40; tree steering edges do not pay) |
 | R4 | The lead inside the plan | not started |
 | R5 | Routing benchmarks | not started |
 | R6 | Steering as initialiser | not started |
@@ -1400,3 +1400,37 @@ Code: `src/coilflat/steer.py` (`smooth_matrix(weight=)`, `geometric_weight`, `co
 So of the two-stage solver's fixed-end failures, the solver order explains a small part (the review's point, confirmed), the smoothness measure the largest part at small field changes, and the single fixed chart the largest part at large ones. At most 5 to 25% of the benchmark connections may be infeasible. Phase 4's conclusion "end position and tangent as linear conditions: true as algebra, useless in practice" is **withdrawn**: it was a statement about the tau-uniform smoothness measure in one chart, not about fixed-end steering.
 
 **Cost.** The best variant takes 30 ms median against 1.2 ms for one joint solve and about 400 ms for the reference optimiser.
+
+## R3 Joint steering in the planner — done
+
+Code: `src/coilflat/steer.py` (`connect_best`, `candidate_charts`, `connect_world`), `src/coilflat/chain.py` (`ChainParams.steer_mode`, `p_steer_edge`, `steer_edge_kind`; `steer_edge`, `edge_clear`), `experiments/r3_planner.py`, `experiments/r3_closed.py`, tests in `tests/test_steer.py` (2 new, 64 pass), results `experiments/results/r3_planner.json`, `r3_closed.json`, figure `experiments/figures/planner_steering.png`.
+
+**The primitive.** `connect_best`: one joint solve, then up to 4 curvature-and-peak-weighted rounds, returning the first solution within the limits. `connect_world`: the same between two world states with a world field, over up to 12 charts. On the R2 benchmark (300 problems, certified) `connect_world` gives 92, 86, 77, 57% at offsets 0.02 to 0.20 in 26 to 76 ms, close to R2's best variant.
+
+**A. Finishing edge (checked numerically; 120 targets, common requirements, 20 s, 10 single-threaded workers; every design then put through the certified check with the kinked lead).**
+
+| Steering edge | Solved | Certified | From the root, no search | Median time, solved | Mean time, all | Median length |
+| --- | --- | --- | --- | --- | --- | --- |
+| two-stage (Phase 4; rerun here) | 96 | 90 | 34 | 0.18 s | 5.7 s | 1.94 |
+| joint | 107 | 101 | 62 | 0.02 s | 3.0 s | 2.12 |
+| joint with weighted rounds | 113 | 108 | 103 | 0.06 s | 1.4 s | 2.19 |
+| the same, plus free-end steering edges in the tree | 116 | 108 | 103 | 0.05 s | 1.1 s | 2.13 |
+| the same, plus steering onto sampled states in the tree | 116 | 111 | 103 | 0.05 s | 0.9 s | 2.12 |
+
+- Phase 4's figure of 95 reproduces as 96. The union over all variants is 118 solved and 118 certified; the gradient method solves 120.
+- With weighted rounds, 103 of 120 targets are solved by a single steering connection from the supply loop's junction: no tree, no search. Worst field error by direct Biot-Savart (two resolutions, extrapolated) 4e-13.
+- Designs that the sampled common requirements accept but the certificate does not: 5 to 8 per variant. All pass the certified limits; the clearance certificate is "undecided" on most and a definite failure on targets 22 and 33 (the sampled `fair_check` missed a near approach). So the certified count is the honest one.
+- Wires are slightly longer (median 2.1 to 2.2 against 1.94): the first acceptable connection is taken, and the newly solved targets are the harder ones. No shortening was run here.
+
+**B. Steering as an ordinary tree extension (negative).** Two kinds were tried on half of the field-aimed expansions:
+- *Onto a sampled state*: a sampled constant-P'' edge is re-solved by fixed-end steering onto the same end state with its field moved toward the aim. First version (field moved by up to 0.08): 0 of 987 succeeded; the tree's edges are short (tau ratio about 1.1), and a field change as large as the edge's own field needs curvature in the thousands. Second version (field moved by at most 30% of the edge's own field): 1 of 3577 kept.
+- *Free end*: a steering edge of random extent whose field step (up to 0.15) points at the aim: 66 of 2181 kept. Of 66 attempts diagnosed on one target, 47 failed the tree's bend margin (half the limit), and most of the rest failed the tree's clearance test; with the margin relaxed to 0.8 of the limit the kept share stayed under 3%.
+- The differences among the last three rows (113, 116, 116) come from 3 to 13 targets finished from the tree and from the changed random stream; they are not evidence that tree steering edges help. With 103 targets solved from the root, the tree hardly matters on this benchmark.
+
+**C. Closing a coil.**
+- *Tail replacement, as in Q2 (still negative, now explained).* Same 40 tasks and 82 chains; the tail of the searched chain is replaced by `connect_world` to the start state: 0 of 181 connections within the limits. The connections ask for a median of 3.7 times the field that a wire as long as the remaining gap can produce at that distance (K L / R^2). Q2's 0 of 107 was the same infeasible question, not a failure of steering; a searched chain that is not yet closed has no reason to be one short connection away from closing.
+- *Ring (new, checked numerically).* Twelve `connect_world` connections through waypoint states on the nominal circle, each asked for its arc's own field plus a share of what the target adds, the last taking the remainder: **25 of 40** coils closed, 23 at the first attempt, median 0.84 s, certified limits on every piece, closure exact by construction, worst field error 6e-12, least self-distance 0.24. P6's search with multiple shooting closes 34 of 40 in a median 6.7 s; the ring closes 3 of the 6 that P6 misses.
+- *Quality.* The ring's coils are long: median 1.88 times the circle against 1.28 for P6 (1.88 against 1.28 on the 22 tasks both close). Each segment takes the first connection within the limits, and those wander (see the figure). They are valid starting points for shortening, not finished designs.
+- *What failed on the way.* With six segments (60 degrees each) nothing closed: charts centred between the two ends of an arc about A see tau rise and fall, and the usable side charts put one end at the chart's edge (tau ratio 40), where the solve returns curvature in the tens of thousands. `candidate_charts` now also proposes axes beyond either end, and the ring uses twelve segments. The 15 failures are mostly at the first segment, which starts from the tilted start tangent.
+
+**Checkpoint.** Joint steering changed reach: 96 to 113-116 solved and 90 to 108-111 certified of 120, with 103 solved by one connection and no search, and the mean time per target down from 5.7 s to about 1 s. It changed closing: from 0 to 25 of 40 by steering alone, though with long wires and fewer than multiple shooting's 34. Steering edges inside the tree did not help.

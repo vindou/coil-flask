@@ -176,3 +176,43 @@ def test_reweighted_steering_stays_exact_and_weighted_matrix():
         assert np.allclose(br.P[0], P0) and np.allclose(br.dP[-1], dP1)
         assert np.linalg.norm(br.field(1.0) - field) < 1e-10
     assert np.linalg.norm(_bs(outs[-1][0]) - field) < 1e-6
+
+
+def test_connect_world_between_world_states():
+    """R3: a connection between two world states with a prescribed world field,
+    found over several charts; field by direct Biot-Savart in world coordinates."""
+    from coilflat import planner as pl
+    import r0_bench as rb
+    probs = rb.problems(12)
+    rng = np.random.default_rng(0)
+    found = 0
+    for pr in probs:
+        truth = pl.TauBranch(pr["taus"], pr["P"], pr["dP"])
+        rd = truth.wire(np.array([pr["taus"][0], pr["taus"][-1]]), order=1)
+        s = np.sign(pr["taus"][-1] - pr["taus"][0])
+        x0, x1 = rd[0, :, 0], rd[1, :, 0]
+        t0, t1 = s * rd[0, :, 1] / np.linalg.norm(rd[0, :, 1]), s * rd[1, :, 1] / np.linalg.norm(rd[1, :, 1])
+        field = pr["f0"] + 0.05 * pr["direction"]
+        ch, br, info = steer.connect_world(x0, t0, x1, t1, field, rb.LIM, rng)
+        if br is None:
+            continue
+        found += 1
+        f = []
+        for m in (300, 600):
+            pts = ch.to_world(br.wire(br.sample_taus(m), order=0)[:, :, 0])
+            f.append(cf.segment_field(pts[:-1], pts[1:], K=1.0).sum(axis=0))
+        assert np.linalg.norm((4 * f[1] - f[0]) / 3 - field) < 1e-8
+        assert np.allclose(pts[0], x0, atol=1e-9) and np.allclose(pts[-1], x1, atol=1e-9)
+        assert br.limits_ok(rb.LIM, per_interval=200)
+    assert found >= 8
+
+
+def test_planner_with_reweighted_steering():
+    """R3: the chained planner with the reweighted finishing edge solves a target exactly."""
+    from coilflat import chain as cn
+    import p1_chain as p1
+    target = np.array([0.25, -0.1, 0.2])
+    pieces, st = p1.solve(target, seed=1, total_time=10.0, par=cn.ChainParams(steer=True, steer_mode="reweighted"))
+    assert pieces is not None
+    v = p1.verify(pieces, target)
+    assert v["error_extrap"] < 1e-7 and v["max_curvature"] <= 10.0
