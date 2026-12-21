@@ -1031,3 +1031,41 @@ Code: `src/coilflat/multishoot.py` (`Problem`, `shorten`; the multiple shooting 
 **Open, not attempted.** Closed coils for targets far from a single turn; a lead-aware search (cost while growing, or planning the last piece backwards); `shoot_multi` as the open planner's finaliser in place of `chain.shoot`; shortening the gradient baseline's wires with the same care.
 
 **Needs the user's decision.** Reach under equal requirements is still about half the gradient method's, and Phase 3 exhausted the route named for extending it. Whether to keep the leaf planner as the main line, or to use it where it is strong (short wires on the targets it solves, closed coils, exact fields) alongside the gradient method, is the user's call.
+
+
+# Phase 4: answering the outside review (post_thrust_1.md)
+
+The review's claims are treated as conjectures until reproduced here.
+
+## Phase 4 status
+
+| Milestone | Topic | Status |
+| --- | --- | --- |
+| Q0 | The axial identity | done (proven; exact form agrees to 7e-15) |
+| Q1 | Linear steering | next |
+| Q2 | Steering in the planner; checkpoint | todo |
+| Q3 | A length-optimised gradient baseline | todo |
+| Q4 | Certified geometry and a valid lead | todo |
+| Q5 | Clutter | todo |
+| Q6 | Hybrid | todo |
+| Q7 | Reproducibility | todo |
+
+## Q0 The axial identity — done
+
+Code: `src/coilflat/axial.py` (`axial_matrix`, `axial_exact`, `axial_gradient`); tests `tests/test_axial.py` (5 new, 39 pass); stated in `theory.md` as eq. (3.8).
+
+**Proven.** In chart coordinates x = q z, y = p z, so x y' - y x' = z^2 (q p' - p q'); with tau = z^2 / R^3 the axial field is b_z = K * integral of tau (q p' - p q') dtau along the wire. The derivation uses no property of the parameter, so it holds for tau increasing or decreasing along the wire (the integral is oriented), and on both sides of a chart because the piece is always at z > 0 in chart coordinates and the chart's own map carries the field to world coordinates. Integrating by parts: b_z / K = [tau q p] - integral of p (q + 2 tau q') dtau.
+
+**Proven.** For a C^1 piecewise-cubic P(tau), b_z = K Q^T A Pv, where Q and Pv are the knot values and slopes of q and p and A is antisymmetric and depends on the knots only. A is assembled from two exact 4-by-4 matrices of Hermite basis integrals. The gradient in all knot values and slopes is K A Pv and K A^T Q.
+
+**Checked numerically.**
+- Against the existing 8-point quadrature (`TauBranch.axial_and_length`) on 2000 random branches of 2 to 7 knots, half with tau decreasing: largest difference 7.3e-15. The review reported 1.2e-14 on 200 branches; reproduced.
+- Against Biot-Savart on world polylines (400 and 800 points per interval, extrapolated) in 6 random charts, three on each side: agreement below 1e-7 for the whole field vector.
+- Gradient against finite differences; linearity in p for fixed q; antisymmetry of A to 1e-14.
+- Cost: 39 microseconds per branch against 176 for the quadrature. The gain is structure, not accuracy: the review is right that the quadrature was already exact for this integrand.
+
+**For Q1 (proven).** With q fixed, b_x and b_z are linear functionals of p with interior weights 1 and -(q + 2 tau q'), plus end terms. They are independent unless q + 2 tau q' is constant, that is unless q = c0 + c1 tau^(-1/2). In particular q identically zero (or any constant q) leaves only end terms and one interior functional: a piece with constant q can set b_x through the interior of p but b_z only through the ends.
+
+## Q1 — next
+
+Plan: the two-stage connection. Unknowns are knot values and slopes of q and p on a chosen set of knots between a start state and an end tau. Stage 1: q from b_y (linear) and its end conditions, minimum integral of q''^2. Stage 2: p from b_x and b_z (linear given q) and its end conditions, minimum integral of p''^2. The transverse closed form has end terms that depend on the end position, which is fixed once the end P is given; with a free end they are nonlinear and need a decision (fix the end P, or iterate). Measure rank, limit satisfaction, the effect of the choice of q and of alternating solves, and time against `chain.shoot`.

@@ -231,6 +231,15 @@ b_x+K\frac{yz}{R^3}=K\!\int p\,d\tau,\qquad
 b_y-K\frac{xz}{R^3}=-K\!\int q\,d\tau . \tag{3.7}
 $$
 
+**The axial component is a polynomial integral too.** Since $x=qz$ and $y=pz$, $xy'-yx'=z^2(qp'-pq')$, and $z^2/R^3=\tau$, so
+
+$$
+b_z=K\!\int \tau\,(q\,p'-p\,q')\,d\tau
+=K\big[\tau qp\big]-K\!\int p\,(q+2\tau q')\,d\tau , \tag{3.8}
+$$
+
+the integral taken along the wire, whichever way $\tau$ runs. This is proven (it is an identity in chart coordinates, so it holds on either side of any chart; the chart's map takes the field back to world coordinates). For piecewise-cubic $P$ it is a bilinear form $b_z=K\,Q^{\mathsf T}A\,P_v$ in the knot values and slopes of $q$ and $p$, with $A$ antisymmetric and depending on the knots only (`src/coilflat/axial.py`; agreement with quadrature to $7\times10^{-15}$ on 2000 random branches). Consequences: with $q$ fixed, $b_x$ and $b_z$ are both linear in $p$, and $b_y$ does not involve $p$ at all. The two functionals of $p$ have interior weights $1$ and $-(q+2\tau q')$, so they are independent unless $q=c_0+c_1\tau^{-1/2}$. The observation that this makes local steering a pair of linear solves is due to an outside review (`post_thrust_1.md`); its use is the subject of `PROGRESS.md`, Phase 4.
+
 Every smooth $P(\tau)$ on $\tau>0$ is a wire on the $z>0$ side. No torsion or regularity condition remains; only the physical limits do. The planning state is $(Y,P,P',\ldots)$ with $Y=\int P\,d\tau$, a chain of integrators in the geometric variable $\tau$, so there is no free duration. The wire position needs no derivative of $P$, the tangent one, the curvature two.
 
 Measured on the test wires of `PROGRESS.md` M2 and M4: connections to a target displaced by up to 30% of the wire scale meet the distance and bend limits 94–98% of the time (linear $P$, transverse field left free), where the field-curve space gave 0%. Requiring the transverse field of a single short connection to take a prescribed value lowers this to 16–47%. The restriction is that $\tau$ must be monotone along a connected piece of wire.
