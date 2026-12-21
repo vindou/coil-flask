@@ -45,13 +45,13 @@ So b_y is linear in q, and with q fixed b_x and b_z are linear in p: a stretch o
 
 ## Headline results and how to reproduce them
 
-The benchmark: 120 target field vectors, a wire leaving a circular loop at a fixed junction, limits on distance from A (0.5 to 8) and curvature (at most 10), clearance 0.10 to itself, the loop and the lead, 20 s per target. Planners are time-limited, so counts vary by a target or two between runs and machines. Each script takes the number of worker processes as its first argument and writes `experiments/results/<name>.json`.
+The benchmark: 120 target field vectors, a wire leaving a circular loop at a fixed junction, limits on distance from A (0.5 to 8) and curvature (at most 10), clearance 0.10 to itself, the loop and the lead, 20 s per target. Planners are time-limited, so counts vary by a target or two between runs and machines. Most scripts take the number of worker processes as their first argument (each script's docstring gives its usage) and write `experiments/results/<name>.json`.
 
 | Result | Number | Command |
 | --- | --- | --- |
 | Chained planner with steering edges, common requirements | 95 of 120, median 0.17 s | `python3 experiments/q2_steer.py 10` |
-| The same planner without steering | 54 of 120, median 3.5 s | same script, variant `shoot` |
-| Gradient spline optimisation, common requirements | 120 of 120 | `python3 experiments/p3_fair.py gradient 10` |
+| The same planner without steering | 54 of 120, median 3.5 s | `python3 experiments/q2_steer.py 10 shoot` |
+| Gradient spline optimisation, common requirements | 120 of 120 | `python3 experiments/p3_fair.py 10 120 gradient` |
 | Linear steering: exact field in 0.8 ms; within limits 98% to 69% (free end), 19% to 1% (fixed end state) | | `python3 experiments/q1_steer.py` |
 | Wire length when both methods are shortened the same way (83 common targets) | chained 1.63, gradient 1.86 (1.79 with more effort) | `python3 experiments/q3_length.py 10` |
 | Certified checks; a lead with a real bend | certified designs: chained 73, gradient 85 of 120 | `python3 experiments/q4_certify.py 10` |

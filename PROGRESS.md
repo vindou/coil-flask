@@ -1048,7 +1048,7 @@ The review's claims are treated as conjectures until reproduced here.
 | Q4 | Certified geometry and a valid lead | done (limits certified on all planned designs; a real bend in the lead changes reach to 73 and 85 of 120) |
 | Q5 | Clutter | done (negative: gradient 40 of 40 at every level; chained 30, 33, 25, 23) |
 | Q6 | Hybrid | done (66 of 120; longer wire than both parents; planner-form designs on 18 targets the planner misses) |
-| Q7 | Reproducibility | next |
+| Q7 | Reproducibility | done (fresh clone in a new environment: 57 tests pass) |
 
 ## Q0 The axial identity — done
 
@@ -1245,6 +1245,34 @@ Code: `src/coilflat/convert.py` (`curve_to_pieces`); `experiments/q6_hybrid.py`;
 
 **Verdict.** The review's hybrid can be built and it runs, but as measured it is dominated: the gradient method alone has more reach (120 against 66) and, shortened in its own representation, shorter wire; the chained planner has shorter wire still where it works. Shortening in the tau gauge is not better than shortening the spline: both are local and start from the same shape. Its use is narrow: when a design is wanted in planner form (exact field by construction, certified checks on cubic P) for a target the planner cannot reach. Improving the restore (fewer edges, the bend and clearance inside it) was not attempted.
 
-## Q7 — next
+## Q7 Reproducibility — done
 
-Plan: README (what the project is, the headline numbers and the command that reproduces each), dependency specification, a GitHub Actions workflow running the tests on push, and a check that a fresh clone passes.
+Added `README.md` (what the project is, the two formulas it rests on, the library map, each headline number with the command that reproduces it, and the caveats), `requirements.txt` (numpy, scipy, sympy, matplotlib, pytest), and `.github/workflows/tests.yml` (tests on push and pull request, Python 3.12, single-threaded linear algebra).
+
+**Checked.** A fresh clone of the repository into an empty directory, a new virtual environment, `pip install -r requirements.txt` (which resolved to numpy 2.5.5 and scipy 1.18.1, newer than the development machine's 2.4.4 and 1.17.1), then `python -m pytest tests -q`: 57 passed in 34 s. So the tests do not depend on untracked files or on the exact library versions used so far.
+
+**Not checked.** Whether the workflow runs green on GitHub: the command-line client is not logged in on this machine, so the run could not be inspected. The experiments are time-limited and their counts vary by a target or two between runs and machines; the README says so.
+
+## Phase 4 summary
+
+**Established (checked numerically unless marked).**
+- The axial field in the tau gauge is K times the integral of tau (q p' - p q') dtau (**proven**), an exact bilinear form in the knot data of a cubic piece. The review's identity and its numerical check are reproduced (Q0).
+- A stretch of wire with an exact prescribed field follows from two linear solves in under a millisecond. With its far end free it meets the limits about as often as iterative shooting (Q1).
+- Used as a finishing edge, steering raises the planner's reach under the common requirements from 54 to 95 of 120 targets and cuts the median time from 3.5 s to 0.17 s. 34 targets need one solve and no search (Q2).
+- Limits and clearance can be certified between samples in milliseconds by interval bounds (**proven** in exact arithmetic; rounding not controlled). Sampled checks were sound on planned designs (Q4).
+- Under equal shortening the planner's wires are about 10% shorter than the gradient method's on targets both solve (Q3).
+
+**Refuted or negative.**
+- The review's fourth step, end position and tangent as further linear conditions: true as algebra, useless in practice. With the end state fixed the connection almost never meets the bend limit, and closing a coil by steering fails on all 107 attempts (Q1, Q2).
+- The 40% copper saving reported in Phase 3 was mostly unequal effort (Q3).
+- The radial lead with a kink hides a large effect. With a real bend, its field exceeds the target on 63 of 94 planner designs; solved in, certified designs are 73 (planner) and 85 (gradient) of 120, and 5 of 113 shortened gradient splines break the bend limit between samples (Q4).
+- Sampling does not pay with scattered obstacles: the gradient method solves all 40 targets at every level, the planner 23 to 33, and never one the gradient method misses (Q5).
+- The hybrid pipeline is dominated by both parents on length and by the gradient method on reach (66 of 120); it only extends planner-form designs to 18 more targets (Q6).
+- The gradient method still solves every target in every comparison where the lead is the kinked one.
+
+**Open, not attempted.** The bend's field and clearance inside either method's search; steering edges as ordinary tree extensions; environments with real traps or a required exit; a faster restore for the hybrid; certificates with controlled rounding; starting the gradient method from the planner's design to test where the remaining length gap comes from.
+
+**Needs the user's decision.**
+1. The main line. Phase 4 made the tau-gauge planner fast and exact, but on reach it is behind a plain gradient optimiser in every setting tried, and the review's proposed uses for it (clutter, hybrid) did not show an advantage. Keeping it as the main line is still the standing decision; the evidence for revisiting it is now stronger than at the end of Phase 3.
+2. Several field points (the review's fifth item) is outside the agreed scope and was not started.
+3. Whether to commit `post_thrust_1.md`, which `theory.md` and `PROGRESS.md` cite by name; it has been left out of the repository.
