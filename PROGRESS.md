@@ -1292,7 +1292,7 @@ The review was written against commit `4b5668c`. Its claims are treated as conje
 | R4 | The lead inside the plan | done (radial end: certified 103 planner, 116 gradient, against 73 and 85; prescribed terminal: 12 against 107) |
 | R5 | Routing benchmarks | done (negative for search: fixed terminal 61 of 80 gradient against 1 planner; free exit 18 against 5 of 40 at levels 1-2; nobody solves the free exit at levels 3-4) |
 | R6 | Steering as initialiser | done (free space: the length advantage is the start, the gradient shortener reaches 1.76 from the planner's design against 1.70 and 2.03; no help with the radial end or routing) |
-| R7 | Record | not started |
+| R7 | Record | done (theory.md and README updated; fresh clone in a new environment: 69 tests pass) |
 
 ## R0 Reproduce the review — done
 
@@ -1559,3 +1559,37 @@ Here the planner's design is the worse start: its single radial piece goes a lon
 Steering starts certify 33 tasks against 79 from random starts; they add 6 tasks, so either kind of start certifies 85. A steering design is exact in the field but placed without regard to the holes, and all six starts for a task are similar; random starts are more varied, and variety is what routing needs. Steering starts do not let the gradient method solve the free-exit tasks at levels 3 and 4 that nobody solves.
 
 **Answer.** A steering start helps the gradient method where the difficulty is the field and the length (free space: 11% shorter, and it then matches the planner). It does not help where the difficulty is the place the wire must reach (radial end, routing).
+
+## R7 Record — done
+
+- `theory.md`: four "Phase 5 update" paragraphs after the Phase 4 ones: joint steering (the reduced quadratic problem, existence, the unique global minimiser, the degenerate case); what fixed-end steering needs (weight and chart) and its effect in the planner; the terminal set of the lead (zero bend field exactly for a radial end; two linear conditions in a chart); where the planner stands (routing, initialisation).
+- `README.md`: test count, library table (`steer.py`, `certify.py`, new `routing.py`), a Phase 5 table with one command per headline number (R0 to R6), and a rewritten "What to take from it".
+- Fresh clone: cloned into a scratch directory, new virtual environment from `requirements.txt` (numpy 2.5.5, scipy 1.18.1): 69 tests pass in 56 s.
+- Not verified: the test workflow's run on GitHub (the `gh` tool is not logged in here). The review reported it passing at `4b5668c`.
+
+## Phase 5 summary
+
+**Established (checked numerically unless marked).**
+- The review's joint-steering proposal is correct and its prototype figures reproduce exactly under certified checks (R0, R1). The reduced problem, "least norm on one quadric", always has a solution when the reduced axial matrix is non-zero, and its global minimiser is unique in the regular case (**proven**); it costs 1.2 ms.
+- Fixed-end steering is limited by the smoothness measure and by the single chart, not by infeasibility: a reference optimiser finds a wire for 89% to 64% of the benchmark connections, and joint solves with a curvature-weighted measure over several charts certify 93% to 66% in 30 ms (R2).
+- With that steering as its finishing edge the planner solves 113 to 116 of the 120 free-space targets (108 to 111 certified) against 96 (90), 103 of them by one solve from the junction and no search; mean time per target falls from 5.7 s to about 1 s (R3).
+- A coil can be closed by steering alone: 25 of 40 tasks by twelve connections through waypoints on the nominal circle, in under a second each, with long wires (R3).
+- A wire ending radially outward needs no bend into the lead and the lead adds no field (**proven**); in a chart this is two linear conditions (**proven**). Planned in, certified designs with a valid lead are 103 (planner) and 116 (gradient) of 120, against 73 and 85 (R4).
+- Certified clearance extends to fixed obstacles given by a lower bound on distance (**proven** given the bound) (R5).
+- The planner's shorter wires in free space come from its start: the gradient shortener started from the planner's design reaches 1.76 against the planner's 1.70 and 2.03 from its own start (R6).
+
+**Refuted, withdrawn or negative.**
+- Phase 4's "fixed-end steering is useless in practice" is withdrawn; it described one smoothness measure in one chart (R2). Phase 4's "alternating solves" variant was a no-op (**proven**), so Q1 never tested more than the two-stage solve (R0).
+- Phase 4's 0 of 107 for closing a coil by replacing the tail was an infeasible question (the connections ask for 3.7 times the field a wire that short can give), not a failure of steering; with the better primitive it is still 0 of 181 (R3).
+- Steering edges as ordinary tree extensions do not pay: under 3% are kept (R3).
+- The planner cannot end a wire at a prescribed terminal: 12 of 120 against 107 for the gradient method, after four designs (R4).
+- Search does not pay on the routing family: fixed terminal 1 of 80 against 61; free exit 5 against 18 of 80; the 40 hardest free-exit tasks are solved by nobody (R5).
+- Steering designs as the gradient method's starts do not help with the radial end (3.21 against 2.37) or with routing (33 certified against 79 from random starts, 6 new) (R6).
+- "The representation gives shorter wires" is refuted for free space: it is the start (R6).
+- In every comparison of reach in Phase 5 the gradient method is ahead of the planner.
+
+**Open, not attempted.** A two-chart split inside one steering connection; a bidirectional planner (pieces grown back from the terminal) for prescribed terminals; the larger terminal set with a non-zero bend inside the search; shortening after the radial finish; informed sampling of holes for either method; certificates with controlled rounding; verifying the GitHub workflow run.
+
+**Needs the user's decision.**
+1. The main line. The standing decision keeps the tau-gauge planner as the main line. Phase 5's evidence: the tau gauge yields a millisecond, field-exact steering solve with linear end conditions, and that is where its measured value lies (103 of 120 targets with no search; the gradient method's best start in free space). As a planner that must reach a place or route through passages it is far behind gradient optimisation, and search added nothing in any environment tried. The review's suggestion, and what the evidence supports, is to make steering the main line as an initialiser and local solver for constrained optimisation, with sampling-based planning set aside. That is a change of main line and is yours to make.
+2. Several field points (the review's fifth item) remains outside the agreed scope and was not started.
