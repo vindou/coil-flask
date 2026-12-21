@@ -1046,8 +1046,8 @@ The review's claims are treated as conjectures until reproduced here.
 | Q2 | Steering in the planner; checkpoint | done (95 of 120 against 54; closing by steering fails) |
 | Q3 | A length-optimised gradient baseline | done (gap falls from 40% to about 10%; chained shorter on 48 to 59 of 83) |
 | Q4 | Certified geometry and a valid lead | done (limits certified on all planned designs; a real bend in the lead changes reach to 73 and 85 of 120) |
-| Q5 | Clutter | next |
-| Q6 | Hybrid | todo |
+| Q5 | Clutter | done (negative: gradient 40 of 40 at every level; chained 30, 33, 25, 23) |
+| Q6 | Hybrid | next |
 | Q7 | Reproducibility | todo |
 
 ## Q0 The axial identity — done
@@ -1188,6 +1188,32 @@ Code: `src/coilflat/certify.py` (interval arithmetic, `cubic_enclosures`, `TauSp
 
 **Not done.** Planning with the bend's field inside the search (steering to target minus bend, clearance in the re-solve); certificates with controlled rounding; a certificate for the polyline wires of the straight-segment baseline (they are not smooth curves).
 
-## Q5 — next
+## Q5 Clutter — done (negative for the sampling planner: the gradient method solves everything)
 
-Plan: clutter. Environments: the free-space task plus forbidden balls placed near the straight route from the junction, in three levels (1, 3, 6 balls) and a few layouts each; a subset of the 120 targets. Every method gets obstacle handling of comparable effort: the chained planner rejects edges and steering candidates that enter a ball (with margin) and checks finished designs; the gradient method gets a penalty on penetration during optimisation, the same final check, and the same restarts. Report reach, time, length by level.
+Code: `experiments/q5_clutter.py` (`make_env`, `balls_ok`, `chained_one`, `gradient_one`); tests `tests/test_q5.py` (2 new, 55 pass); results `experiments/results/q5_clutter.json`; figure `experiments/figures/clutter.png`; new table in the artifact. No change to `src/`: the planner's clearance already takes obstacles as distance functions.
+
+**Scope.** Free space with forbidden balls; still one field vector at one point. The lead is the kinked radial lead and checks are sampled (the common requirements of P3), so results compare with Q2 and P3; Q4 showed that model flatters both methods.
+
+**Environments (my choice).** 40 of the 120 targets (every third). Four levels: 4, 8, 16, 32 balls, radius 0.3 to 0.6, centres 0.5 to 2.3 from A in random directions, none within 0.2 of the first 0.4 of the junction's tangent line. One fixed layout per (level, target). Wire and radial lead must stay 0.10 from every ball. At 32 balls roughly a quarter of the working volume is forbidden.
+
+**Obstacle handling.** Chained planner with steering: tree edges that come within the growth margin of a ball are rejected, and every finished design is checked. Gradient method: a quadratic penalty on penetration (with a margin of 1.5 D) in its objective, the same final check, restarts as before. Each method was also run with the final check only.
+
+**Result (checked numerically; fields verified as in Q2 and P3; smallest clearance to a ball 0.101).**
+
+| Solved of 40 (median time; median length) | No balls | 4 | 8 | 16 | 32 |
+| --- | --- | --- | --- | --- | --- |
+| Chained, balls avoided in the tree | 33 | 30 (0.3 s; 2.02) | 33 (0.4 s; 2.26) | 25 (0.4 s; 1.93) | 23 (4.4 s; 5.23) |
+| Chained, final check only | 33 | 31 | 27 | 22 | 19 |
+| Gradient, penetration penalty | 40 | 40 (1.7 s; 2.44) | 40 (2.1 s; 3.05) | 40 (1.9 s; 3.05) | 40 (1.6 s; 3.10) |
+| Gradient, final check only | 40 | 40 | 40 | 39 | 39 |
+
+- The gradient method solves every problem at every level. The chained planner never solves a problem the gradient method does not: 0 at each level, against 10, 7, 15 and 17 the other way.
+- The chained planner loses reach with clutter (33 to 23) and at 32 balls its wires are long: median 5.23 against 3.03 for the gradient method on the 23 problems both solve (at lower levels the chained wires are shorter: 2.02 against 2.41, 2.26 against 2.72, 1.93 against 2.84). In the example drawn in the figure it leaves the cluttered region altogether (length 11.6) where the gradient wire curls up in a free pocket near the junction (1.86).
+- Avoiding balls in the tree helps the chained planner a little (23 against 19 at 32 balls). The penalty barely matters for the gradient method (40 against 39): with the final check alone it needs about 4 restarts instead of 1.
+- Where the chained planner's candidates fail at 32 balls: wire too close to the loop 2073, wire in a ball 1064, lead too close to the wire 560, lead too close to the loop 225, lead through a ball 11. The loop and the lead remain larger obstacles than the balls.
+
+**Answer to the review's suggestion.** In this family of environments sampling does not pay. The balls are convex and scattered; they do not form the narrow passages or dead ends that trap a local optimiser, and the task has no goal position, only a field to make, so there is always a free pocket in which a spline can be bent to the field. The gradient method with random restarts is itself a sampling method over starts. The suggestion may still hold for environments with real traps (walls with gaps, enclosures) or with a required exit; those were not tried.
+
+## Q6 — next
+
+Plan: hybrid. Global stage: the gradient method's wire (it has the reach). Conversion: cut the wire where a chart's tau turns back or |P| grows, fit tau-gauge pieces through junctions (charts chosen by the P0 score), restore field and continuity by multiple shooting, then shorten. Measure on the 120 targets and the cluttered set: how many gradient designs convert, the length after shortening against both parents, and time.

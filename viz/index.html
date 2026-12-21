@@ -199,6 +199,12 @@ details summary { cursor: pointer; font-weight: 500; }
     <div class="scroll"><table id="certTable"></table></div>
   </section>
 
+  <section class="card" id="clutterCard">
+    <h2>Reach with forbidden regions</h2>
+    <p class="sub" id="clutterNote"></p>
+    <div class="scroll"><table id="clutterTable"></table></div>
+  </section>
+
   <section class="card" id="steerCard">
     <h2>Linear steering: a connection with an exact field from two linear solves</h2>
     <p class="sub" id="steerNote"></p>
@@ -578,6 +584,14 @@ function drawCert() {
   $("certTable").innerHTML = s;
 }
 
+function drawClutter() {
+  const C = D.clutter; if (!C) { $("clutterCard").style.display = "none"; return; }
+  $("clutterNote").textContent = `The same task with forbidden balls (radius 0.3 to 0.6, scattered within 2.3 of A) that the wire and its lead must clear by 0.10, on ${C.rows[0].total} of the targets. Each cell: targets solved, then median time and length of the solved ones.`;
+  let s = "<tr><th>Method</th><th class='num'>No balls</th>" + C.levels.map(l => `<th class="num">${C.balls[l]} balls</th>`).join("") + "</tr>";
+  for (const r of C.rows) s += `<tr><td>${r.name}</td><td class="num">${r.free}</td>` + r.levels.map(l => `<td class="num">${l.solved} <span style="color:var(--ink2)">(${fmt(l.seconds, 1)} s, ${fmt(l.length)})</span></td>`).join("") + "</tr>";
+  $("clutterTable").innerHTML = s;
+}
+
 function drawSteer() {
   const T = D.steer; if (!T) { $("steerCard").style.display = "none"; return; }
   $("steerNote").textContent = `Each of ${T.n} random pieces of wire gives a start state and a field it is known to produce. The connection is asked for that field changed by the amount shown (a typical piece's field is 0.5). The field comes out exact every time; the table shows how often the wire also stays within the distance and bend limits.`;
@@ -620,7 +634,7 @@ function drawTables() {
       D.methods.map(m => { const q = t.res[m.key]; return `<td>${q ? (q.solved ? "solved, " + fmt(q.seconds, 1) + " s, length " + fmt(q.length) : "not solved") : "–"}</td>`; }).join("") + "</tr>").join("");
 }
 
-function redraw() { drawTiles(); drawMethodButtons(); drawReach(); drawBars(); drawGeoButtons(); drawMetrics(); drawView(); drawClosed(); drawClosedInfo(); drawCopper(); drawRob(); drawFair(); drawChain(); drawSearch(); drawLength(); drawLF(); drawCert(); drawSteer(); drawJunction(); drawFlat(); drawTables(); }
+function redraw() { drawTiles(); drawMethodButtons(); drawReach(); drawBars(); drawGeoButtons(); drawMetrics(); drawView(); drawClosed(); drawClosedInfo(); drawCopper(); drawRob(); drawFair(); drawChain(); drawSearch(); drawLength(); drawLF(); drawCert(); drawClutter(); drawSteer(); drawJunction(); drawFlat(); drawTables(); }
 function attachDrag(cv, st, draw) {
   let drag = null;
   cv.addEventListener("pointerdown", e => { drag = [e.clientX, e.clientY, st.yaw, st.pitch]; cv.setPointerCapture(e.pointerId); });

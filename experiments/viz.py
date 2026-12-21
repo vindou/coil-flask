@@ -343,6 +343,41 @@ def certify_results():
     return out
 
 
+def clutter_results():
+    """Q5: reach with forbidden balls."""
+    d = load("q5_clutter.json")
+    if not d:
+        return None
+    names = {"chained": "Chained planner with steering, balls avoided in the tree", "chained-check": "Chained planner with steering, final check only",
+             "gradient": "Gradient spline optimisation, penetration penalty", "gradient-check": "Gradient spline optimisation, final check only"}
+    q2 = {r["idx"]: r for r in (load("q2_steer.json") or {}).get("steer+shoot", [])}
+    g3 = {r["idx"]: r for r in (load("p3_gradient.json") or {}).get("records", [])}
+    ids = sorted({r["idx"] for r in d["chained"]})
+    levels = sorted({r["level"] for r in d["chained"]})
+    balls = {lv: len(next(r for r in d["chained"] if r["level"] == lv)["balls"]) for lv in levels}
+    rows = []
+    for key, name in names.items():
+        if key not in d:
+            continue
+        free = (q2 if key.startswith("chained") else g3)
+        row = dict(key=key, name=name, total=len(ids), free=sum(bool(free.get(i, {}).get("solved")) for i in ids), levels=[])
+        for lv in levels:
+            g = [r for r in d[key] if r["level"] == lv]
+            s = [r for r in g if r["solved"]]
+            row["levels"].append(dict(level=lv, balls=balls[lv], solved=len(s),
+                                      seconds=round(float(np.median([r["seconds"] for r in s])), 2) if s else None,
+                                      length=round(float(np.median([r["length"] for r in s])), 2) if s else None))
+        rows.append(row)
+    ex = []
+    for lv in levels[-2:]:
+        for key in ("chained", "gradient"):
+            s = [r for r in d[key] if r["level"] == lv and r["solved"]]
+            both = {r["idx"] for r in d["chained"] if r["level"] == lv and r["solved"]} & {r["idx"] for r in d["gradient"] if r["level"] == lv and r["solved"]}
+            for r in [r for r in s if r["idx"] in both][:3]:
+                ex.append(dict(key=key, level=lv, idx=r["idx"], length=round(r["length"], 2), points=r["points"], balls=r["balls"]))
+    return dict(rows=rows, levels=levels, balls=balls, examples=ex)
+
+
 def fair_rows():
     """P3: each method without and with the common requirements."""
     rows = []
@@ -473,6 +508,7 @@ def gather():
         steer=steer_results(),
         length_fair=length_fair(),
         certify=certify_results(),
+        clutter=clutter_results(),
         fair=fair_rows(),
         robustness=dict(validity=(load("n7_robustness_1.json") or {}).get("validity"),
                         sampling=(load("n7_robustness_2.json") or {}).get("sampling_gap")),
@@ -898,6 +934,52 @@ def figures(d=None):
                 ax.spines[s_].set_visible(False)
         fig.tight_layout()
         fig.savefig(os.path.join(FIG, "certified.png"))
+        plt.close(fig)
+
+    # 16. clutter
+    CL = d.get("clutter")
+    if CL:
+        fig = plt.figure(figsize=(12.0, 4.0))
+        ax = fig.add_subplot(1, 3, 1)
+        style = {"chained": (SERIES["chain"], "-"), "chained-check": (SERIES["chain"], "--"), "gradient": (SERIES["grad"], "-"), "gradient-check": (SERIES["grad"], "--")}
+        for row in CL["rows"]:
+            col, ls = style[row["key"]]
+            y = [row["free"]] + [l["solved"] for l in row["levels"]]
+            ax.plot(range(len(y)), y, color=col, linestyle=ls, marker="o", markersize=5, linewidth=2,
+                    label=row["name"].replace("Chained planner with steering", "chained").replace("Gradient spline optimisation", "gradient"))
+        ax.set_xticks(range(len(CL["levels"]) + 1))
+        ax.set_xticklabels(["0"] + [str(CL["balls"][lv]) for lv in CL["levels"]])
+        ax.set_xlabel("forbidden balls")
+        ax.set_ylabel(f"targets solved, of {CL['rows'][0]['total']}")
+        ax.set_ylim(0, CL["rows"][0]["total"] + 3)
+        ax.legend(frameon=False, fontsize=6.5, loc="lower left")
+        ax.grid(True, color=GRID, linewidth=0.6)
+        for s_ in ("top", "right"):
+            ax.spines[s_].set_visible(False)
+        ax.set_title("Reach with obstacles", fontsize=9, color=INK)
+        loop = np.array(d["loop"])
+        uu, vv = np.meshgrid(np.linspace(0, 2 * np.pi, 14), np.linspace(0, np.pi, 8))
+        lv = CL["levels"][-1]
+        for k, key in enumerate(("chained", "gradient")):
+            e = next((x for x in CL["examples"] if x["key"] == key and x["level"] == lv), None)
+            if e is None:
+                continue
+            ax = fig.add_subplot(1, 3, 2 + k, projection="3d")
+            ax.plot(*loop.T, color="#9c9c9c", linewidth=1.0)
+            for bx, by, bz, br in e["balls"]:
+                ax.plot_wireframe(bx + br * np.cos(uu) * np.sin(vv), by + br * np.sin(uu) * np.sin(vv), bz + br * np.cos(vv),
+                                  color="#c9c9c9", linewidth=0.3)
+            pts = np.array(e["points"])
+            ax.plot(*pts.T, color=SERIES["chain"] if key == "chained" else SERIES["grad"], linewidth=2.2)
+            end = pts[-1]
+            ax.plot(*np.stack([end, end * 3.0 / np.linalg.norm(end)]).T, color=INK2, linewidth=1.0, linestyle="--")
+            ax.scatter([0], [0], [0], color=INK, s=12)
+            ax.set_xlim(-2.4, 2.4); ax.set_ylim(-2.4, 2.4); ax.set_zlim(-2.4, 2.4)
+            ax.set_box_aspect((1, 1, 1))
+            ax.tick_params(labelsize=6)
+            ax.set_title(f"{key}, target {e['idx']}, {CL['balls'][lv]} balls: length {e['length']}", fontsize=8, color=INK)
+        fig.tight_layout()
+        fig.savefig(os.path.join(FIG, "clutter.png"))
         plt.close(fig)
 
     # 10. fair comparison
