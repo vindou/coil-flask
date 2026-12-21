@@ -16,6 +16,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from . import junction as jn
+from . import steer as steer_mod
 from .planner import TauBranch, Limits, wire_from_P, apply_modes, FINAL_SAMPLES
 
 
@@ -46,6 +47,12 @@ class ChainParams:
     accept: object = None           # optional extra test on a finished design: pieces -> bool
     finaliser: str = "shoot"       # "shoot" (controls of every edge) or "modes" (smooth modes per piece)
     grow_R_max: float = 3.0         # the tree stays in a working region around A
+    steer: bool = False             # Q2: try a linear-steering edge (coilflat.steer) that lands the field exactly
+    steer_radius: float = 0.3       # ... from new nodes whose field is within this of the target
+    steer_extents: tuple = (0.12, 0.2, 0.3, 0.45, 0.65, 0.9, 1.3)   # relative extents in tau scanned per node
+    steer_knots: int = 6
+    max_steers: int = 4000          # connections solved per tree
+    shoot_fallback: bool = True     # keep the shooting attempt as well
     aim_radius: float = 2.0         # random field aims: ball of this many max(|target|, 0.15) around the target
 
 
@@ -364,6 +371,44 @@ def plan_chain(root_chart, root, target, lim=None, rng=None, par=None, K=1.0):
         fdist.append(fdist[a])
         return j, matched
 
+    def steer_finish(i):
+        """Linear steering from node i: a last stretch of wire in i's chart whose
+        field is exactly what is still missing.  Scans several extents in tau,
+        keeps those within the final limits, and returns the shortest design
+        that passes par.accept (which is where the lead is checked)."""
+        ch = charts[N["chart"][i]]
+        fc = ch.field_to_chart(target - N["F"][i])
+        cands = []
+        for s in par.steer_extents:
+            if stats.get("steer_tried", 0) >= par.max_steers:
+                break
+            t_end = N["tau"][i] * (1.0 + s) if N["dirn"][i] > 0 else N["tau"][i] / (1.0 + s)
+            stats["steer_tried"] = stats.get("steer_tried", 0) + 1
+            br, info = steer_mod.connect(np.linspace(N["tau"][i], t_end, par.steer_knots), N["P"][i], N["dP"][i], fc, K=K)
+            if info["residual"] > 1e-8 or np.abs(br.P).max() > 2.5 or not br.limits_ok(lim, per_interval=FINAL_SAMPLES):
+                continue
+            cands.append((br.axial_and_length(K)[1], br))
+        stats["steer_valid"] = stats.get("steer_valid", 0) + len(cands)
+        for _, br in sorted(cands, key=lambda c: c[0]):
+            out = pieces_to(i)
+            if out and not N["is_root"][i]:
+                c0, b0 = out[-1]
+                out[-1] = (c0, TauBranch(np.concatenate([b0.taus, br.taus[1:]]), np.vstack([b0.P, br.P[1:]]),
+                                         np.vstack([b0.dP, br.dP[1:]])))
+            else:
+                out.append((ch, br))
+            if par.accept is not None and not par.accept(out):
+                stats["steer_rejected_by_accept"] = stats.get("steer_rejected_by_accept", 0) + 1
+                continue
+            return out
+        return None
+
+    if par.steer:
+        out = steer_finish(0)
+        if out is not None:
+            stats.update(seconds=time.perf_counter() - t_start, pieces=len(out), finished_by="steer-root")
+            return out, stats
+
     while len(N["tau"]) < par.max_nodes and time.perf_counter() - t_start < par.time_limit:
         fails = np.array(N["fails"])
         open_idx = np.where(fails < par.close_after)[0]
@@ -408,7 +453,12 @@ def plan_chain(root_chart, root, target, lim=None, rng=None, par=None, K=1.0):
         fdist.append(float(np.linalg.norm(best["F"] - target)))
         stats["nodes"] = i + 1
         stats["best_field_distance"] = min(stats["best_field_distance"], fdist[-1])
-        if (fdist[-1] < par.attempt_radius and fdist[-1] <= par.gate_per_length * best["L"]
+        if par.steer and fdist[-1] < par.steer_radius:
+            out = steer_finish(i)
+            if out is not None:
+                stats.update(seconds=time.perf_counter() - t_start, pieces=len(out), finished_by="steer")
+                return out, stats
+        if (par.shoot_fallback and fdist[-1] < par.attempt_radius and fdist[-1] <= par.gate_per_length * best["L"]
                 and stats["attempts"] < par.max_attempts):
             if par.lead_precheck or par.lead_min_radial > -1.5:
                 pre = pieces_to(i)
@@ -429,6 +479,7 @@ def plan_chain(root_chart, root, target, lim=None, rng=None, par=None, K=1.0):
             if out is not None:
                 stats["seconds"] = time.perf_counter() - t_start
                 stats["pieces"] = len(out)
+                stats["finished_by"] = "shoot"
                 return out, stats
     stats["seconds"] = time.perf_counter() - t_start
     if par.keep_tree:
@@ -453,12 +504,14 @@ def plan_chain_restarts(root_chart, root, target, lim=None, rng=None, par=None, 
         total["trees"] += 1
         for k in ("nodes", "attempts", "switches_tried", "switches_made"):
             total[k] += st[k]
-        for k in ("rejected_by_accept", "clearance_pairs", "clearance_rejected_edges", "edges_tried", "lead_skipped"):
+        for k in ("rejected_by_accept", "clearance_pairs", "clearance_rejected_edges", "edges_tried", "lead_skipped",
+                  "steer_tried", "steer_valid", "steer_rejected_by_accept"):
             total[k] = total.get(k, 0) + st.get(k, 0)
         total["best_field_distance"] = min(total["best_field_distance"], st["best_field_distance"])
         if out is not None:
             total["seconds"] = time.perf_counter() - t0
             total["pieces"] = len(out)
+            total["finished_by"] = st.get("finished_by")
             return out, total
     total["seconds"] = time.perf_counter() - t0
     return None, total

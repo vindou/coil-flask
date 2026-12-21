@@ -1043,8 +1043,8 @@ The review's claims are treated as conjectures until reproduced here.
 | --- | --- | --- |
 | Q0 | The axial identity | done (proven; exact form agrees to 7e-15) |
 | Q1 | Linear steering | done (free end: as reliable as shooting, 6 times faster; fixed end: unusable) |
-| Q2 | Steering in the planner; checkpoint | next |
-| Q3 | A length-optimised gradient baseline | todo |
+| Q2 | Steering in the planner; checkpoint | done (95 of 120 against 54; closing by steering fails) |
+| Q3 | A length-optimised gradient baseline | next |
 | Q4 | Certified geometry and a valid lead | todo |
 | Q5 | Clutter | todo |
 | Q6 | Hybrid | todo |
@@ -1093,6 +1093,34 @@ Code: `src/coilflat/steer.py` (`connect`, `smooth_matrix`, `transverse_row`, `so
 
 **Verdict on the review's proposal.** Correct and useful as far as it claims: steering to an exact field is two linear solves and needs no iteration. Its fourth step (end position and tangent as further linear conditions) is true as algebra and useless in practice: the result almost never meets the bend limit. The limits remain the binding constraint, as the review itself warned.
 
-## Q2 — next
+## Q2 Steering in the planner — done (95 of 120 against 54; checkpoint: reach changed)
 
-Plan: use free-end steering where the planner iterates. (1) Finaliser: replace `chain.shoot` on a finished candidate by re-steering its last piece (start state kept, extent scanned) so the total field is exact. (2) Goal edge: from any tree node, try a steering edge whose field is the remaining field; accept if within limits. (3) The lead: among the extents scanned, prefer an end from which the radial lead clears. (4) Closing a coil needs a fixed end state, which Q1 shows steering cannot provide; record that and keep multiple shooting for closure, with steering supplying the starting chain's last piece. Then the 120 targets under the common requirements and the 40 closed-coil tasks.
+Code: `steer_finish` and the options `steer`, `steer_radius`, `steer_extents`, `steer_knots`, `max_steers`, `shoot_fallback` in `src/coilflat/chain.py`; `experiments/q2_steer.py`, `experiments/q2_closed.py`; one new test (45 pass); results `experiments/results/q2_steer.json`, `q2_closed.json`; rows added to `experiments/figures/fair_comparison.png`, designs added to the artifact's chained-design viewer.
+
+**What was added.** A finishing edge: from a tree node, a stretch of wire in the node's chart, found by linear steering, whose field is exactly what the design still lacks. Seven extents in tau are tried per node; those within the final limits (200 samples per knot interval, |P| at most 2.5) are tried shortest first against the common requirements (`fair_check`: limits, clearance to wire and loop, lead clearance), and the first that passes is the design. It is tried from the root before any tree is grown, then from every new node whose accumulated field is within 0.3 of the target. Choosing among extents is also how the wire's end is chosen so that the lead clears. Default is off, so earlier results are unchanged.
+
+**Result (checked numerically): the 120 targets, common requirements, clearance in the tree, 20 s each, same seeds.**
+
+| Variant | Solved | Finished by | Median time | Median length | Worst field error (raw; extrapolated) |
+| --- | --- | --- | --- | --- | --- |
+| Shooting only (P4 configuration, rerun) | 54 | shooting 54 | 3.5 s | 1.91 | 2.9e-7; 9.4e-11 |
+| Steering edges and shooting | 95 | steering from the root 34, steering from a tree node 56, shooting 5 | 0.17 s | 1.95 | 2.9e-7; 8.3e-13 |
+| Steering edges only | 94 | steering from the root 34, from a tree node 60 | 0.16 s | 1.94 | 2.9e-7; 3.2e-13 |
+| Gradient spline optimisation (P3) | 120 | – | 4.8 s | 2.54 | – |
+
+- The rerun of P4 gives 54 where P3/P4 recorded 52 and 56: run-to-run variation is about 2 targets. The gain of 41 is far outside it. Steering solves 42 targets shooting does not; shooting solves 1 that steering does not.
+- 34 targets need no search at all: one steering solve from the loop junction, about 20 ms. 70 of the 95 designs are a single piece.
+- On the 53 targets both variants solve, median time falls from 3.4 s to 0.10 s and median length from 1.87 to 1.80.
+- By field magnitude: 22 of 23 below 0.15, 35 of 36 from 0.15 to 0.3, 38 of 61 from 0.3 to 0.6 (shooting: 14, 19, 21). All 25 unsolved targets are in the largest band. Targets opposing the loop: 37 of 54 against 19.
+- Still shorter than the gradient method's wire on 65 of the 95 targets (unshortened; Q3 tests whether that survives a length-optimised baseline).
+- The requirements still reject most candidates: 1,583 steering connections met the limits, 1,426 were rejected by the common requirements (wire too close to the loop 937, lead too close to the wire 518, lead too close to the loop 40). The planner succeeds by producing candidates cheaply (88,000 solves, under 1 ms each) and taking the first that passes, not by avoiding the lead problem. P5's question is answered in that sense only.
+
+**Closing a coil by steering: negative, as Q1 predicted (checked numerically).** `experiments/q2_closed.py`: on 82 chains built by the P6 search for the 40 closed-coil tasks, the last chart could hold a closing stretch on 61. Of 107 fixed-end connections to the start state with the missing field, all were exact and none met the limits (smallest curvature 49, median 3.7e5, limit 10). Closure stays with multiple shooting; the closed-coil count is unchanged at 34 of 40.
+
+**Not done.** Steering was not used to replace `chain.shoot` on a finished candidate (the "finaliser" use): the finishing edge makes that step unnecessary, and with shooting removed the count is the same (94 against 95). Steering edges inside the tree (as ordinary extensions toward random field aims) were not tried.
+
+**Checkpoint.** Direct steering changed reach: 95 of 120 under the common requirements against 54, at a twentieth of the time. The review's observation is the largest single improvement to the planner since Phase 2. The gradient method still solves all 120; the remaining 25 are all large fields (0.3 to 0.6).
+
+## Q3 — next
+
+Plan: a length-optimised gradient baseline. Starting from the gradient method's accepted design for each target, minimise length with the field as an equality constraint and the common requirements enforced (limits and clearance as constraints or penalties, final `fair_check`), to convergence or a time cap comparable to P7's 40 s. Compare with the chained planner's shortened wires on common targets, and on the arc problems.

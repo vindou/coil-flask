@@ -560,7 +560,7 @@ function drawSteer() {
 function drawFair() {
   const F = D.fair; if (!F) { $("fairCard").style.display = "none"; return; }
   let s = "<tr><th>Method</th><th class='num'>Solved before</th><th class='num'>Solved under common requirements</th><th class='num'>Median time (s)</th><th class='num'>Median length</th><th>Candidates rejected, by reason</th></tr>";
-  for (const r of F) s += `<tr><td>${r.method}</td><td class="num">${r.before} of ${r.total}</td><td class="num">${r.after} of ${r.total}</td><td class="num">${fmt(r.seconds, 1)}</td><td class="num">${fmt(r.length)}</td><td>${Object.entries(r.rejected).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(", ") || "none"}</td></tr>`;
+  for (const r of F) s += `<tr><td>${r.method}</td><td class="num">${r.before == null ? "–" : r.before + " of " + r.total}</td><td class="num">${r.after} of ${r.total}</td><td class="num">${fmt(r.seconds, 1)}</td><td class="num">${fmt(r.length)}</td><td>${Object.entries(r.rejected).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(", ") || "none"}</td></tr>`;
   $("fair").innerHTML = s;
 }
 

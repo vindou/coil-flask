@@ -155,6 +155,17 @@ def chain_designs():
                 kmax=round(r["max_curvature"], 2), rmin=round(r["R_min"], 3), rmax=round(r["R_max"], 3),
                 err=float("%.1e" % r["error_extrap"]), n_pieces=r["n_pieces"],
                 pieces=[dict(axis=rnd(g["axis"]), points=g["points"]) for g in r["geometry"]]))
+    d3 = load("q2_steer.json")
+    if d3 and d3.get("steer+shoot"):
+        s = [r for r in d3["steer+shoot"] if r["solved"]]
+        s.sort(key=lambda r: -r["target"][1])
+        for r in s[:12]:
+            out["designs"].append(dict(
+                label=f"with steering, target {r['idx']} ({r['target'][0]:.2f}, {r['target'][1]:.2f}, {r['target'][2]:.2f})",
+                variant="steer", target=r["target"], seconds=round(r["seconds"], 2), length=round(r["length"], 3),
+                kmax=round(r["max_curvature"], 2), rmin=round(r["R_min"], 3), rmax=round(r["R_max"], 3),
+                err=float("%.1e" % r["error_extrap"]), n_pieces=r["n_pieces"],
+                pieces=[dict(axis=rnd(g["axis"]), points=g["points"]) for g in r["geometry"]]))
     return out
 
 
@@ -301,6 +312,23 @@ def fair_rows():
                 method=label, total=len(recs), before=sum(r["solved"] for r in base["records"]), after=len(sa),
                 seconds=round(float(np.median([r["seconds"] for r in sa])), 1) if sa else None,
                 length=round(float(np.median([r["length"] for r in sa])), 2) if sa else None, rejected=why))
+    q2 = load("q2_steer.json")
+    if q2:
+        for key, label in (("steer+shoot", "Chained planner, with linear steering"),
+                           ("steer", "Chained planner, steering only, no shooting")):
+            recs = q2.get(key)
+            if not recs:
+                continue
+            sa = [r for r in recs if r["solved"]]
+            why = {}
+            for r in recs:
+                for k, v in r["reasons"].items():
+                    if k != "ok":
+                        why[k] = why.get(k, 0) + v
+            at = next(i for i, r in enumerate(rows) if r["method"].startswith("Straight"))
+            rows.insert(at, dict(method=label, total=len(recs), before=None, after=len(sa),
+                                seconds=round(float(np.median([r["seconds"] for r in sa])), 2) if sa else None,
+                                length=round(float(np.median([r["length"] for r in sa])), 2) if sa else None, rejected=why))
     return rows
 
 
@@ -741,9 +769,10 @@ def figures(d=None):
         colmap = {"Chained": SERIES["chain"], "Straight": SERIES["seg"], "Gradient": SERIES["grad"]}
         cols = [next(v for k, v in colmap.items() if r["method"].startswith(k)) for r in FR]
         for j, r in enumerate(FR):
-            ax.bar(j - 0.2, r["before"], width=0.36, color=cols[j], alpha=0.35)
+            if r["before"] is not None:
+                ax.bar(j - 0.2, r["before"], width=0.36, color=cols[j], alpha=0.35)
+                ax.text(j - 0.2, r["before"] + 2, str(r["before"]), ha="center", fontsize=8, color=INK2)
             ax.bar(j + 0.2, r["after"], width=0.36, color=cols[j])
-            ax.text(j - 0.2, r["before"] + 2, str(r["before"]), ha="center", fontsize=8, color=INK2)
             ax.text(j + 0.2, r["after"] + 2, str(r["after"]), ha="center", fontsize=8, color=INK)
         ax.set_xticks(range(len(FR)))
         ax.set_xticklabels([r["method"].replace(", ", ",\n").replace(" and ", "\nand ") for r in FR], fontsize=7)

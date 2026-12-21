@@ -62,3 +62,15 @@ def test_smooth_matrix_is_the_integral_of_the_second_derivative_squared():
     H = steer.smooth_matrix(taus)
     F = np.concatenate([taus ** 2, 2 * taus])                    # f = tau^2, f'' = 2
     assert abs(F @ H @ F - 4 * (taus[-1] - taus[0])) < 1e-10
+
+
+def test_planner_with_steering_edges_solves_and_verifies():
+    import p1_chain as p1
+    from coilflat import chain as cn
+    target = np.array([0.10, 0.15, 0.08])                         # the Phase 1 failure case
+    pieces, st = p1.solve(target, seed=3, total_time=20.0, par=cn.ChainParams(steer=True, shoot_fallback=False))
+    assert pieces is not None and st["finished_by"] in ("steer", "steer-root")
+    v = p1.verify(pieces, target)
+    assert v["error_extrap"] < 1e-7 and v["max_curvature"] <= 10.0 and v["R_min"] >= 0.5
+    for c, b in pieces:                                           # the steering stretch joins with value and slope
+        assert np.all(np.diff(b.taus) > 0) or np.all(np.diff(b.taus) < 0)
