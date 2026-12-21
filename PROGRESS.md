@@ -1044,8 +1044,8 @@ The review's claims are treated as conjectures until reproduced here.
 | Q0 | The axial identity | done (proven; exact form agrees to 7e-15) |
 | Q1 | Linear steering | done (free end: as reliable as shooting, 6 times faster; fixed end: unusable) |
 | Q2 | Steering in the planner; checkpoint | done (95 of 120 against 54; closing by steering fails) |
-| Q3 | A length-optimised gradient baseline | next |
-| Q4 | Certified geometry and a valid lead | todo |
+| Q3 | A length-optimised gradient baseline | done (gap falls from 40% to about 10%; chained shorter on 48 to 59 of 83) |
+| Q4 | Certified geometry and a valid lead | next |
 | Q5 | Clutter | todo |
 | Q6 | Hybrid | todo |
 | Q7 | Reproducibility | todo |
@@ -1121,6 +1121,37 @@ Code: `steer_finish` and the options `steer`, `steer_radius`, `steer_extents`, `
 
 **Checkpoint.** Direct steering changed reach: 95 of 120 under the common requirements against 54, at a twentieth of the time. The review's observation is the largest single improvement to the planner since Phase 2. The gradient method still solves all 120; the remaining 25 are all large fields (0.3 to 0.6).
 
-## Q3 — next
+## Q3 A length-optimised gradient baseline — done (most of the copper saving was unequal effort; about a tenth remains)
 
-Plan: a length-optimised gradient baseline. Starting from the gradient method's accepted design for each target, minimise length with the field as an equality constraint and the common requirements enforced (limits and clearance as constraints or penalties, final `fair_check`), to convergence or a time cap comparable to P7's 40 s. Compare with the chained planner's shortened wires on common targets, and on the arc problems.
+Code: `experiments/q3_length.py` (`shorten_spline`, `fit_spline`, `verify_spline`; `gradient_one`, `chained_one`, `arc_one`); tests `tests/test_q3.py` (2 new, 47 pass); results `experiments/results/q3_length.json`; figure `experiments/figures/length_fair.png`; new table in the artifact.
+
+**What the baseline was given.** The procedure of P7, in the gradient method's own representation. The accepted design is refitted as a clamped cubic B-spline in world coordinates (10 control points, more if the refit does not pass the requirements) and its field restored exactly. Then rounds of: 6 Levenberg-Marquardt iterations on field conditions, limit penalties (the same soft limits: curvature 8, distance 0.6) and a length term; an exact restore without the length term; keep the round only if the wire is shorter and passes `fair_check`. Same weights, round structure, stopping rule and 40 s cap as `multishoot.shorten`. The chained side is the Q2 planner (steering edges) followed by `multishoot.shorten`. Both: plan up to 20 s, shorten up to 40 s, all 120 targets.
+
+A second run favours the baseline: 60 rounds instead of 12, a stopping threshold of 1e-5 instead of 1e-3 and no practical floor on the length weight ("longer effort").
+
+**Result (checked numerically, 120 targets; fields by Biot-Savart at two resolutions).**
+
+| | Gradient, same settings | Gradient, longer effort | Chained with steering |
+| --- | --- | --- | --- |
+| Planned / shortened | 120 / 113 | 120 / 113 | 95 / 89 |
+| Median length before, all shortened | 2.48 | 2.48 | 1.95 |
+| Median length after, all shortened | 1.95 | 1.84 | 1.63 |
+| On the 83 targets both solve: before | 2.37 | 2.37 | 1.95 |
+| On the 83: after | 1.86 | 1.79 | 1.63 |
+| On the 83: chained shorter | 59 | 48 | – |
+| On the 83: shorter by more than 5% | chained 50, gradient 18 | chained 46, gradient 21 | – |
+| Median ratio chained / gradient, after | 0.87 | 0.90 | – |
+| Shortening time, median | 1.4 s | 4.8 s | 2.1 s |
+| Worst field error, extrapolated | 4.6e-8 | 4.6e-8 | 9.3e-10 |
+
+- Not shortened: 7 gradient designs could not be refitted as a spline that passes the requirements; 5 chained designs failed the requirements after the rebuild inside `shorten` and 1 could not be restored. These keep their unshortened wires and are left out of the "after" medians.
+- All shortened wires still pass the common requirements. One longer-effort gradient wire has curvature 10.25 when sampled at 1600 points although it passes at the 400 points `fair_check` uses: a sampling miss of the kind Q4 is about.
+- The gradient wires' field is restored on an extrapolated 400/800-sample polyline and verified on 800/1600; the 4.6e-8 is that discretisation, not a failure to converge.
+
+**Arc problems, floor 0.5 (4 seeds each).** Gradient, shortened: 1.40, 2.01, 2.77 for the 0.2 rad arc (arc length 0.400; one seed could not be refitted) and 1.71, 2.19, 5.23 for 0.4 rad (0.800; one not refitted). Chained, shortened (P7): 0.393 to 0.394 and 0.737 to 0.765. Local shortening does not undo the loops the gradient method's random starts put in; it shortens within the shape it is given.
+
+**Answer to the review's question.** The saving reported in P7 (median 1.51 against 2.54, 40%) was mostly unequal effort. Under the same shortening the chained wires are 13% shorter in the median ratio, 10% when the baseline is given more effort, and the chained wire is the shorter one on 48 to 59 of 83 targets, not 50 of 56. What remains is not a property of length optimisation in one representation or the other: both are local and both stop near the curvature limit. It comes from where each method starts. Steering produces a direct wire; the gradient method starts from random multi-bend shapes and keeps their overall form. That reading is supported by the arc problems and is otherwise an interpretation (conjectured); it was not tested by, for example, starting the gradient method from the chained design.
+
+## Q4 — next
+
+Plan: certified geometry. (1) Bounds that cannot miss a violation between samples: for a cubic piece in the tau gauge, bound curvature and distance from A over an interval from values and derivative bounds at its ends (interval arithmetic or Lipschitz constants), subdividing until the bound decides; the same for world-space splines and for clearance (distance between two short pieces bounded by endpoint distances and lengths). (2) A lead with a valid transition: a circular fillet within the curvature limit from the wire's end tangent into the radial direction, its field computed and included. (3) Re-evaluate the finished designs of every method (Q2 chained, P3 gradient, Q3 shortened sets) and report what changes.

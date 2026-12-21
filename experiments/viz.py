@@ -277,6 +277,31 @@ def steer_results():
     return dict(n=d["n_truth"], offsets=d["offsets"], summary=d["summary"], examples=d["examples"][:24])
 
 
+def length_fair():
+    """Q3: both methods shortened by the same procedure."""
+    d = load("q3_length.json")
+    if not d or "chained" not in d:
+        return None
+    C = {r["idx"]: r for r in d["chained"] if r.get("shortened")}
+    out = dict(chained_planned=sum(r["solved"] for r in d["chained"]), chained_shortened=len(C), rows=[], arcs=d.get("arcs"))
+    for key in ("gradient", "gradient_strong"):
+        if key not in d:
+            continue
+        G = {r["idx"]: r for r in d[key] if r.get("shortened")}
+        k = sorted(set(G) & set(C))
+        ga = np.array([G[i]["after"]["length"] for i in k]); ca = np.array([C[i]["after"]["length"] for i in k])
+        gb = np.array([G[i]["before"]["length"] for i in k]); cb = np.array([C[i]["before"]["length"] for i in k])
+        out["rows"].append(dict(
+            key=key, planned=sum(r["solved"] for r in d[key]), shortened=len(G), common=len(k),
+            gradient_before=round(float(np.median(gb)), 2), gradient_after=round(float(np.median(ga)), 2),
+            chained_before=round(float(np.median(cb)), 2), chained_after=round(float(np.median(ca)), 2),
+            chained_shorter=int((ca < ga).sum()), chained_shorter_5=int((ca < 0.95 * ga).sum()),
+            gradient_shorter_5=int((ga < 0.95 * ca).sum()), ratio=round(float(np.median(ca / ga)), 3),
+            seconds=round(float(np.median([G[i]["seconds_shorten"] for i in k])), 1),
+            points=[dict(idx=i, g=round(float(a), 3), c=round(float(b), 3)) for i, a, b in zip(k, ga, ca)]))
+    return out
+
+
 def fair_rows():
     """P3: each method without and with the common requirements."""
     rows = []
@@ -405,6 +430,7 @@ def gather():
         closed_search=closed_search(),
         length=length_results(),
         steer=steer_results(),
+        length_fair=length_fair(),
         fair=fair_rows(),
         robustness=dict(validity=(load("n7_robustness_1.json") or {}).get("validity"),
                         sampling=(load("n7_robustness_2.json") or {}).get("sampling_gap")),
@@ -760,6 +786,29 @@ def figures(d=None):
         fig.suptitle(f"Linear steering on {ST['n']} random pieces: exact field every time; the limits decide", fontsize=9, color=INK)
         fig.tight_layout()
         fig.savefig(os.path.join(FIG, "steering.png"))
+        plt.close(fig)
+
+    # 14. length under equal shortening
+    LF = d.get("length_fair")
+    if LF and LF["rows"]:
+        fig, axs = plt.subplots(1, len(LF["rows"]), figsize=(5.0 * len(LF["rows"]), 4.2), squeeze=False)
+        for ax, row in zip(axs[0], LF["rows"]):
+            g = [q["g"] for q in row["points"]]; c = [q["c"] for q in row["points"]]
+            hi = max(max(g), max(c)) * 1.05
+            ax.plot([0, hi], [0, hi], color=INK2, linewidth=0.8, linestyle="--")
+            ax.scatter(g, c, s=20, color=SERIES["chain"])
+            ax.set_xlim(0, hi); ax.set_ylim(0, hi)
+            ax.set_xlabel("gradient method, shortened" + (" (longer effort)" if row["key"] == "gradient_strong" else ""))
+            ax.set_ylabel("chained planner with steering, shortened")
+            ax.set_title(f"{row['common']} targets both solve: chained shorter on {row['chained_shorter']}\n"
+                         f"medians {row['chained_after']} against {row['gradient_after']}", fontsize=9, color=INK)
+            ax.grid(True, color=GRID, linewidth=0.6)
+            ax.set_axisbelow(True)
+            for s_ in ("top", "right"):
+                ax.spines[s_].set_visible(False)
+        fig.suptitle("Wire length when both methods are shortened the same way (below the line: chained is shorter)", fontsize=9, color=INK)
+        fig.tight_layout()
+        fig.savefig(os.path.join(FIG, "length_fair.png"))
         plt.close(fig)
 
     # 10. fair comparison

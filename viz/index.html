@@ -187,6 +187,12 @@ details summary { cursor: pointer; font-weight: 500; }
     <div class="scroll"><table id="lengthArcs"></table></div>
   </section>
 
+  <section class="card" id="lfCard">
+    <h2>Wire length when both methods are shortened the same way</h2>
+    <p class="sub" id="lfNote"></p>
+    <div class="scroll"><table id="lfTable"></table></div>
+  </section>
+
   <section class="card" id="steerCard">
     <h2>Linear steering: a connection with an exact field from two linear solves</h2>
     <p class="sub" id="steerNote"></p>
@@ -547,6 +553,14 @@ function drawLength() {
   }
 }
 
+function drawLF() {
+  const L = D.length_fair; if (!L || !L.rows.length) { $("lfCard").style.display = "none"; return; }
+  $("lfNote").textContent = "Earlier the chained planner's wires looked about 40% shorter than the gradient method's, but only the chained wires had been shortened. Here both get the same shortening procedure, each in its own representation, with the field and the common requirements kept. Medians are over the targets both methods solve.";
+  let s = "<tr><th>Gradient method's shortening</th><th class='num'>Targets both solve</th><th class='num'>Gradient, before</th><th class='num'>Gradient, after</th><th class='num'>Chained, before</th><th class='num'>Chained, after</th><th class='num'>Chained shorter</th><th class='num'>Chained shorter by over 5%</th><th class='num'>Gradient shorter by over 5%</th></tr>";
+  for (const r of L.rows) s += `<tr><td>${r.key === "gradient_strong" ? "Longer effort (60 rounds, tighter stopping)" : "Same settings as the chained planner"}</td><td class="num">${r.common}</td><td class="num">${fmt(r.gradient_before)}</td><td class="num">${fmt(r.gradient_after)}</td><td class="num">${fmt(r.chained_before)}</td><td class="num">${fmt(r.chained_after)}</td><td class="num">${r.chained_shorter}</td><td class="num">${r.chained_shorter_5}</td><td class="num">${r.gradient_shorter_5}</td></tr>`;
+  $("lfTable").innerHTML = s;
+}
+
 function drawSteer() {
   const T = D.steer; if (!T) { $("steerCard").style.display = "none"; return; }
   $("steerNote").textContent = `Each of ${T.n} random pieces of wire gives a start state and a field it is known to produce. The connection is asked for that field changed by the amount shown (a typical piece's field is 0.5). The field comes out exact every time; the table shows how often the wire also stays within the distance and bend limits.`;
@@ -589,7 +603,7 @@ function drawTables() {
       D.methods.map(m => { const q = t.res[m.key]; return `<td>${q ? (q.solved ? "solved, " + fmt(q.seconds, 1) + " s, length " + fmt(q.length) : "not solved") : "–"}</td>`; }).join("") + "</tr>").join("");
 }
 
-function redraw() { drawTiles(); drawMethodButtons(); drawReach(); drawBars(); drawGeoButtons(); drawMetrics(); drawView(); drawClosed(); drawClosedInfo(); drawCopper(); drawRob(); drawFair(); drawChain(); drawSearch(); drawLength(); drawSteer(); drawJunction(); drawFlat(); drawTables(); }
+function redraw() { drawTiles(); drawMethodButtons(); drawReach(); drawBars(); drawGeoButtons(); drawMetrics(); drawView(); drawClosed(); drawClosedInfo(); drawCopper(); drawRob(); drawFair(); drawChain(); drawSearch(); drawLength(); drawLF(); drawSteer(); drawJunction(); drawFlat(); drawTables(); }
 function attachDrag(cv, st, draw) {
   let drag = null;
   cv.addEventListener("pointerdown", e => { drag = [e.clientX, e.clientY, st.yaw, st.pitch]; cv.setPointerCapture(e.pointerId); });
