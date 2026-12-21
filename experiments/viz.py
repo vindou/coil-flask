@@ -401,6 +401,45 @@ def routing_results():
     return dict(rows=rows, designs=designs, shell=[2.25, 2.45])
 
 
+def init_results():
+    """R6: steering designs as the gradient method's start."""
+    d, q, r5 = load("r6_init.json"), load("q3_length.json"), load("r5_routing.json")
+    if not d:
+        return None
+    out = {}
+    med = lambda v: float(np.median(v)) if len(v) else None
+    if "A" in d and q:
+        g = {r["idx"]: r for r in q["gradient"]}
+        rows = [(r, g[r["idx"]]) for r in d["A"] if r.get("gradient_from_planner") and r.get("planner_shortened") and g[r["idx"]].get("after")]
+        out["A"] = dict(n=len(rows), bars=[
+            dict(name="Planner, as planned", length=med([r["plan"]["length"] for r, _ in rows])),
+            dict(name="Planner, own shortener", length=med([r["planner_shortened"]["length"] for r, _ in rows])),
+            dict(name="Gradient shortener from the planner's design", length=med([r["gradient_from_planner"]["length"] for r, _ in rows])),
+            dict(name="Gradient shortener from its own start", length=med([x["after"]["length"] for _, x in rows]))],
+            from_planner_shorter_than_own=sum(r["gradient_from_planner"]["length"] < x["after"]["length"] for r, x in rows),
+            from_planner_shorter_than_planner=sum(r["gradient_from_planner"]["length"] < r["planner_shortened"]["length"] for r, _ in rows),
+            pairs=[[round(r["planner_shortened"]["length"], 3), round(r["gradient_from_planner"]["length"], 3), round(x["after"]["length"], 3)] for r, x in rows])
+    if "B" in d:
+        rows = [r for r in d["B"] if r.get("gradient_from_planner") and r.get("gradient_own_shortened") and r.get("planner_shortened")]
+        out["B"] = dict(n=len(rows), total=len(d["B"]), bars=[
+            dict(name="Planner, as planned", length=med([r["plan"]["length"] for r in rows])),
+            dict(name="Planner, own shortener", length=med([r["planner_shortened"]["length"] for r in rows])),
+            dict(name="Gradient shortener from the planner's design", length=med([r["gradient_from_planner"]["length"] for r in rows])),
+            dict(name="Gradient shortener from its own start", length=med([r["gradient_own_shortened"]["length"] for r in rows]))])
+    if "C" in d and r5:
+        key = lambda r: (r["kind"], r["level"], r["idx"])
+        base = {key(r) for r in r5["gradient"] if r.get("certified")}
+        new = {key(r) for r in d["C"] if r.get("certified")}
+        rows = []
+        for kind in ("exit", "terminal"):
+            for lv in (1, 2, 3, 4):
+                b = {k for k in base if k[0] == kind and k[1] == lv}
+                c = {k for k in new if k[0] == kind and k[1] == lv}
+                rows.append(dict(kind=kind, level=lv, random=len(b), steering=len(c), new=len(c - b), either=len(b | c)))
+        out["C"] = dict(rows=rows, random=len(base), steering=len(new), either=len(base | new))
+    return out
+
+
 def length_fair():
     """Q3: both methods shortened by the same procedure."""
     d = load("q3_length.json")
@@ -656,6 +695,7 @@ def gather():
         planner_steering=planner_steering(),
         lead=lead_results(),
         routing=routing_results(),
+        init=init_results(),
         length_fair=length_fair(),
         certify=certify_results(),
         clutter=clutter_results(),
@@ -1382,6 +1422,42 @@ def figures(d=None):
             ax3.set_box_aspect((1, 1, 1))
         fig.tight_layout()
         fig.savefig(os.path.join(FIG, "routing.png"))
+        plt.close(fig)
+
+    # 22. steering as the gradient method's start
+    IN = d.get("init")
+    if IN and IN.get("A"):
+        fig, axs = plt.subplots(1, 3, figsize=(13, 3.8))
+        cols = [GRID, SERIES["chain"], SERIES["tau"], SERIES["grad"]]
+        for ax, key, title in ((axs[0], "A", "Free space, kinked lead"), (axs[1], "B", "Radial end (lead planned in)")):
+            P_ = IN.get(key)
+            if not P_:
+                continue
+            y = np.arange(len(P_["bars"]))[::-1]
+            ax.barh(y, [b["length"] for b in P_["bars"]], height=0.6, color=cols)
+            for yy, b in zip(y, P_["bars"]):
+                ax.text(b["length"] + 0.03, yy, f"{b['length']:.2f}", va="center", fontsize=7, color=INK)
+            ax.set_yticks(y)
+            ax.set_yticklabels([b["name"] for b in P_["bars"]] if key == "A" else [""] * len(y), fontsize=7)
+            ax.set_xlim(0, max(b["length"] for b in P_["bars"]) * 1.2)
+            ax.set_xlabel(f"median wire length on {P_['n']} common targets")
+            ax.set_title(title, fontsize=9, color=INK)
+            for s_ in ("top", "right"):
+                ax.spines[s_].set_visible(False)
+        pr = np.array(IN["A"]["pairs"])
+        axs[2].scatter(pr[:, 2], pr[:, 1], s=14, color=SERIES["tau"], label="gradient from the planner's design")
+        axs[2].scatter(pr[:, 2], pr[:, 0], s=14, color=SERIES["chain"], marker="x", label="planner, own shortener")
+        lim_ = [pr.min() * 0.95, pr.max() * 1.05]
+        axs[2].plot(lim_, lim_, color=INK, linewidth=0.8, linestyle="--")
+        axs[2].set_xlabel("gradient shortener from its own start: length")
+        axs[2].set_ylabel("length")
+        axs[2].set_title("Free space, per target (below the line: shorter)", fontsize=9, color=INK)
+        axs[2].legend(frameon=False, fontsize=7, loc="upper left")
+        axs[2].grid(True, color=GRID, linewidth=0.6)
+        for s_ in ("top", "right"):
+            axs[2].spines[s_].set_visible(False)
+        fig.tight_layout()
+        fig.savefig(os.path.join(FIG, "initialiser.png"))
         plt.close(fig)
 
     print("wrote figures to", FIG, ":", sorted(os.listdir(FIG)))

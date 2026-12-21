@@ -211,6 +211,13 @@ details summary { cursor: pointer; font-weight: 500; }
     <div class="scroll"><table id="hybridTable"></table></div>
   </section>
 
+  <section class="card" id="initCard">
+    <h2>Steering designs as the gradient method's start</h2>
+    <p class="sub" id="initNote"></p>
+    <div class="scroll"><table id="initTable"></table></div>
+    <p class="sub" id="initRoute"></p>
+  </section>
+
   <section class="card" id="routeCard">
     <h2>Routing: out of an enclosure through holes</h2>
     <p class="sub" id="routeNote"></p>
@@ -632,6 +639,15 @@ function drawHybrid() {
   $("hybridTable").innerHTML = "<tr><th>Stage</th><th class='num'>Targets remaining</th></tr>" + H.stages.map(s => `<tr><td>${s.name}</td><td class="num">${s.count}</td></tr>`).join("");
 }
 
+function drawInit() {
+  const T = D.init; if (!T || !T.A) { $("initCard").style.display = "none"; return; }
+  $("initNote").textContent = `Is the planner's shorter wire a property of its representation, or of where it starts? The planner's design is given to the gradient method's own shortener (same 40 s, same requirements). In free space the gradient shortener then reaches the planner's length: it is shorter than from its own start on ${T.A.from_planner_shorter_than_own} of ${T.A.n} targets, and shorter than the planner's own shortened wire on ${T.A.from_planner_shorter_than_planner}. With the radial end the planner's design is the worse start.`;
+  let s = "<tr><th>Design</th><th class='num'>Free space, median length (" + T.A.n + " targets)</th>" + (T.B ? "<th class='num'>Radial end, median length (" + T.B.n + " targets)</th>" : "") + "</tr>";
+  T.A.bars.forEach((b, i) => { s += `<tr><td>${b.name}</td><td class="num">${fmt(b.length, 2)}</td>` + (T.B ? `<td class="num">${fmt(T.B.bars[i].length, 2)}</td>` : "") + "</tr>"; });
+  $("initTable").innerHTML = s;
+  $("initRoute").textContent = T.C ? `Routing: started from steering designs in place of random curves, the gradient method certifies ${T.C.steering} of 160 tasks against ${T.C.random} from random starts; ${T.C.either - T.C.random} tasks are new, so either kind of start certifies ${T.C.either}.` : "";
+}
+
 function drawRoute() {
   const T = D.routing; if (!T) { $("routeCard").style.display = "none"; return; }
   $("routeNote").textContent = "The supply loop sits inside a spherical shell that the wire may cross only through holes; the wire must end outside, pointing radially outward. Twenty targets per row, 30 s per task, every design certified against the shell and wall as well as the usual requirements. Neither method is told where the holes are, except through the fixed terminal where there is one. \"Solved by either\" is the number of tasks known to be solvable; the rest are not evidence for or against a method.";
@@ -709,7 +725,7 @@ function drawTables() {
       D.methods.map(m => { const q = t.res[m.key]; return `<td>${q ? (q.solved ? "solved, " + fmt(q.seconds, 1) + " s, length " + fmt(q.length) : "not solved") : "–"}</td>`; }).join("") + "</tr>").join("");
 }
 
-function redraw() { drawTiles(); drawMethodButtons(); drawReach(); drawBars(); drawGeoButtons(); drawMetrics(); drawView(); drawClosed(); drawClosedInfo(); drawCopper(); drawRob(); drawFair(); drawChain(); drawSearch(); drawLength(); drawLF(); drawCert(); drawClutter(); drawHybrid(); drawRoute(); drawLead(); drawPS(); drawJoint(); drawSteer(); drawJunction(); drawFlat(); drawTables(); }
+function redraw() { drawTiles(); drawMethodButtons(); drawReach(); drawBars(); drawGeoButtons(); drawMetrics(); drawView(); drawClosed(); drawClosedInfo(); drawCopper(); drawRob(); drawFair(); drawChain(); drawSearch(); drawLength(); drawLF(); drawCert(); drawClutter(); drawHybrid(); drawInit(); drawRoute(); drawLead(); drawPS(); drawJoint(); drawSteer(); drawJunction(); drawFlat(); drawTables(); }
 function attachDrag(cv, st, draw) {
   let drag = null;
   cv.addEventListener("pointerdown", e => { drag = [e.clientX, e.clientY, st.yaw, st.pitch]; cv.setPointerCapture(e.pointerId); });

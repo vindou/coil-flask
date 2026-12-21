@@ -1291,7 +1291,7 @@ The review was written against commit `4b5668c`. Its claims are treated as conje
 | R3 | Joint steering in the planner; checkpoint | done (reach 113 to 116 of 120 against 96, certified 108 to 111 against 90; 103 from the root with no search; coils closed by steering alone on 25 of 40; tree steering edges do not pay) |
 | R4 | The lead inside the plan | done (radial end: certified 103 planner, 116 gradient, against 73 and 85; prescribed terminal: 12 against 107) |
 | R5 | Routing benchmarks | done (negative for search: fixed terminal 61 of 80 gradient against 1 planner; free exit 18 against 5 of 40 at levels 1-2; nobody solves the free exit at levels 3-4) |
-| R6 | Steering as initialiser | not started |
+| R6 | Steering as initialiser | done (free space: the length advantage is the start, the gradient shortener reaches 1.76 from the planner's design against 1.70 and 2.03; no help with the radial end or routing) |
 | R7 | Record | not started |
 
 ## R0 Reproduce the review — done
@@ -1512,3 +1512,50 @@ Two kinds of end: *exit* (end anywhere at |x| >= 2.65 with a radial outward tang
 - Why the planner fails here: its unsolved tasks produced only 5 rejected candidates in total. It almost never reaches a finishing attempt: the tree does not bring a node under a hole with the field already close to the target, and (R4) it has no good way to end at a point.
 
 **Answer to the milestone's question.** On this family search does not pay. The topology (which hole, which side of the wall) is handled by the gradient method's random restarts, and the planner's weakness at reaching a prescribed place outweighs any benefit of sampling. This agrees with Q5 (scattered balls) and extends it to environments with real passages. It is a statement about this planner and this family, 20 targets per cell.
+
+## R6 Steering as initialiser — done
+
+Code: `experiments/r6_init.py` (parts A, B, C), `experiments/r5_routing.py` (`_run_from_starts`); results `experiments/results/r6_init.json`; figure `experiments/figures/initialiser.png`. No new library code, so no new tests (69 pass).
+
+**A. Free space, kinked lead, the 120 targets (the setting of Q3; checked numerically).** The R3 planner (joint steering with weighted rounds) plans 113 targets, 103 of them by one steering solve. Each design goes to the planner's own shortener (`multishoot.shorten`, 40 s) and, as a point curve, to the gradient method's equal-effort shortener (`q3.shorten_spline`, 40 s, same requirements). The gradient shortener accepts the planner's design as a start on 109 of 113 (4 could not be reproduced as a spline that passes). Compared with the gradient method shortened from its own start (Q3's stored run, same code and limits) on the 89 targets where all exist:
+
+| Design | Median length |
+| --- | --- |
+| planner, as planned | 2.19 |
+| planner, own shortener | 1.70 |
+| gradient shortener from the planner's design | 1.76 |
+| gradient shortener from its own start | 2.03 |
+
+- From the planner's design the gradient shortener ends shorter than from its own start on 57 of 89 targets (median ratio 0.89) and shorter than the planner's own shortened wire on 43 of 89 (median ratio 1.00).
+- Restricted to the 81 targets whose plan is a single steering solve: 1.71, 1.71 and 1.99.
+- Taking the better of the gradient method's two starts per target: median 1.65, below the planner's 1.70 (the planner is shorter on 35 of 89).
+- **Conclusion.** The review's conjecture is confirmed: the planner's remaining length advantage (Q3: about 10%) is a property of where the optimisation starts, not of the tau-gauge representation. Given the same start, a spline optimiser reaches the same length. What the planner contributes here is a field-exact, short starting wire in milliseconds. Certified after shortening: 84 (planner) and 80 (gradient from the planner's design) of the 89.
+
+**B. Radial end, every second target (60).** All four designs exist on 34 targets.
+
+| Design | Median length | Certified of 34 |
+| --- | --- | --- |
+| planner, as planned | 3.93 | 32 |
+| planner, own shortener | 2.82 | 30 |
+| gradient shortener from the planner's design | 3.21 | 33 |
+| gradient, own radial design | 2.52 | 33 |
+| gradient shortener from its own start | 2.37 | 34 |
+
+Here the planner's design is the worse start: its single radial piece goes a long way round (R4), and the shortener only recovers part of it (3.21 against 2.37). The planner's own shortener does better (2.82) but stays above the gradient method.
+
+**C. Routing (R5's 160 tasks).** The gradient method's loop was started from up to six steering designs per task (free-space radial finishes from different seeds, which know nothing of the obstacles; two spline sizes each, so up to 12 optimiser runs against a median of 13 random starts), same 30 s, same penalties, same certification.
+
+| End | Level | Random starts | Steering starts | New with steering starts |
+| --- | --- | --- | --- | --- |
+| exit | 1 | 8 | 0 | 0 |
+| exit | 2 | 10 | 3 | 0 |
+| exit | 3 | 0 | 0 | 0 |
+| exit | 4 | 0 | 0 | 0 |
+| terminal | 1 | 17 | 8 | 2 |
+| terminal | 2 | 19 | 10 | 1 |
+| terminal | 3 | 14 | 7 | 2 |
+| terminal | 4 | 11 | 5 | 1 |
+
+Steering starts certify 33 tasks against 79 from random starts; they add 6 tasks, so either kind of start certifies 85. A steering design is exact in the field but placed without regard to the holes, and all six starts for a task are similar; random starts are more varied, and variety is what routing needs. Steering starts do not let the gradient method solve the free-exit tasks at levels 3 and 4 that nobody solves.
+
+**Answer.** A steering start helps the gradient method where the difficulty is the field and the length (free space: 11% shorter, and it then matches the planner). It does not help where the difficulty is the place the wire must reach (radial end, routing).

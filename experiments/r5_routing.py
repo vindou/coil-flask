@@ -120,6 +120,34 @@ def chained_one(args):
     return rec
 
 
+def _run_from_starts(start_points, target, limits_ok):
+    """The gradient method's own loop (n3.run_B) with given starting curves in place of random ones (R6)."""
+    from scipy.optimize import minimize
+    t0 = time.perf_counter()
+    best, starts = None, 0
+    for pts0 in start_points:
+        left = BUDGET - (time.perf_counter() - t0)
+        if left <= 0:
+            break
+        for n_ctrl in (8, 10):
+            starts += 1
+            x0 = q3.fit_spline(np.asarray(pts0, float), n_ctrl)
+            res = minimize(n3.objective, x0, args=(target,), method="L-BFGS-B",
+                           options=dict(maxiter=150, maxfun=int(min(6000, max(200, left * 400)))))
+            pts = n3.spline_points(res.x[1:], abs(res.x[0]) + 0.05, 400)
+            if np.linalg.norm(n3.poly_field(pts) - target) < 0.15:
+                out = n3.polish(pts, target)
+                if out is not None and limits_ok(out):
+                    best = out
+                    break
+        if best is not None:
+            break
+    rec = dict(solved=best is not None, seconds=time.perf_counter() - t0, starts=starts)
+    if best is not None:
+        rec["points"] = best.tolist()
+    return rec
+
+
 def gradient_one(args, start_points=None):
     level, idx, target, kind = args
     target = np.asarray(target, float)
@@ -170,7 +198,10 @@ def gradient_one(args, start_points=None):
     n3.objective, n3.polish, n3.limits_ok = objective, p3._orig_polish, loose
     t0 = time.perf_counter()
     try:
-        r = n3.run_B((idx, list(target), BUDGET, True))
+        if start_points is None:
+            r = n3.run_B((idx, list(target), BUDGET, True))
+        else:
+            r = _run_from_starts(start_points, target, loose)
     finally:
         n3.spline_points, n3.polish, n3.limits_ok, n3.objective = orig_sp, orig_pol, orig_lim, _ORIG_OBJECTIVE
     rec = dict(method="gradient", level=level, kind=kind, idx=idx, target=target.tolist(), solved=False, seconds=float(r["seconds"]),
