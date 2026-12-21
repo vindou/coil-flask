@@ -211,6 +211,12 @@ details summary { cursor: pointer; font-weight: 500; }
     <div class="scroll"><table id="hybridTable"></table></div>
   </section>
 
+  <section class="card" id="jointCard">
+    <h2>Joint steering: both coordinates solved together</h2>
+    <p class="sub" id="jointNote"></p>
+    <div class="scroll"><table id="jointTable"></table></div>
+  </section>
+
   <section class="card" id="steerCard">
     <h2>Linear steering: a connection with an exact field from two linear solves</h2>
     <p class="sub" id="steerNote"></p>
@@ -607,6 +613,15 @@ function drawHybrid() {
   $("hybridTable").innerHTML = "<tr><th>Stage</th><th class='num'>Targets remaining</th></tr>" + H.stages.map(s => `<tr><td>${s.name}</td><td class="num">${s.count}</td></tr>`).join("");
 }
 
+function drawJoint() {
+  const T = D.joint; if (!T) { $("jointCard").style.display = "none"; return; }
+  $("jointNote").textContent = `The same ${T.n} reference pieces as below, eight knots, judged by the certified check. The two-stage solve fixes one coordinate before it looks at the axial field; the joint solve finds the smoothest pair that meets everything, by one eigendecomposition and a one-variable root search. Columns give the share of connections within the limits for each size of field change; the last columns give the median peak curvature (the limit is 10). The outside review's prototype figures are reproduced exactly.`;
+  let s = "<tr><th>Method</th><th>End of the wire</th><th class='num'>Time (ms)</th>" + T.offsets.map(o => `<th class="num">Change ${o}</th>`).join("") + T.offsets.slice(1).map(o => `<th class="num">Peak bend at ${o}</th>`).join("") + "</tr>";
+  for (const r of T.rows) {
+    s += `<tr><td>${r.name}</td><td>${r.fixed_end ? "fixed state" : "free"}</td><td class="num">${fmt(r.ms, 1)}</td>` + T.offsets.map(o => `<td class="num">${fmt(100 * r.ok[String(o)], 1)}%</td>`).join("") + T.offsets.slice(1).map(o => `<td class="num">${fmt(r.kmax[String(o)], 1)}</td>`).join("") + "</tr>"; }
+  $("jointTable").innerHTML = s;
+}
+
 function drawSteer() {
   const T = D.steer; if (!T) { $("steerCard").style.display = "none"; return; }
   $("steerNote").textContent = `Each of ${T.n} random pieces of wire gives a start state and a field it is known to produce. The connection is asked for that field changed by the amount shown (a typical piece's field is 0.5). The field comes out exact every time; the table shows how often the wire also stays within the distance and bend limits.`;
@@ -649,7 +664,7 @@ function drawTables() {
       D.methods.map(m => { const q = t.res[m.key]; return `<td>${q ? (q.solved ? "solved, " + fmt(q.seconds, 1) + " s, length " + fmt(q.length) : "not solved") : "–"}</td>`; }).join("") + "</tr>").join("");
 }
 
-function redraw() { drawTiles(); drawMethodButtons(); drawReach(); drawBars(); drawGeoButtons(); drawMetrics(); drawView(); drawClosed(); drawClosedInfo(); drawCopper(); drawRob(); drawFair(); drawChain(); drawSearch(); drawLength(); drawLF(); drawCert(); drawClutter(); drawHybrid(); drawSteer(); drawJunction(); drawFlat(); drawTables(); }
+function redraw() { drawTiles(); drawMethodButtons(); drawReach(); drawBars(); drawGeoButtons(); drawMetrics(); drawView(); drawClosed(); drawClosedInfo(); drawCopper(); drawRob(); drawFair(); drawChain(); drawSearch(); drawLength(); drawLF(); drawCert(); drawClutter(); drawHybrid(); drawJoint(); drawSteer(); drawJunction(); drawFlat(); drawTables(); }
 function attachDrag(cv, st, draw) {
   let drag = null;
   cv.addEventListener("pointerdown", e => { drag = [e.clientX, e.clientY, st.yaw, st.pitch]; cv.setPointerCapture(e.pointerId); });

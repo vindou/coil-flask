@@ -86,3 +86,75 @@ def test_zero_axial_row_reports_failure():
     assert abs(f[0] - 0.1) < 1e-10 and abs(f[1]) < 1e-10      # the transverse conditions still hold
     br, info = steer.connect(np.linspace(0.2, 0.6, 8), [0, 0], [0, 0], [0.1, 0, 0.0])
     assert info["ok"]                                          # the same case with nothing asked of b_z
+
+
+def _slsqp_min(S, l, delta, rng, starts=30):
+    from scipy.optimize import minimize
+    best = np.inf
+    for _ in range(starts):
+        r = minimize(lambda w: w @ w, rng.normal(size=len(l)) * rng.choice([0.1, 1, 5]), jac=lambda w: 2 * w, method="SLSQP",
+                     constraints=[dict(type="eq", fun=lambda w: w @ S @ w + l @ w - delta, jac=lambda w: 2 * S @ w + l)],
+                     options=dict(maxiter=500, ftol=1e-14))
+        if r.success and abs(r.x @ S @ r.x + l @ r.x - delta) < 1e-8:
+            best = min(best, r.fun)
+    return best
+
+
+def test_min_norm_on_quadric_is_global():
+    """R1: the secular-equation solution meets the constraint and no start of a
+    general optimiser finds a smaller norm."""
+    rng = np.random.default_rng(3)
+    for trial in range(25):
+        n = int(rng.integers(2, 9))
+        M = rng.normal(size=(n, n))
+        S = 0.5 * (M + M.T)
+        l = rng.normal(size=n)
+        delta = float(rng.normal() * rng.choice([0.05, 1, 20]))
+        w, info = steer.min_norm_on_quadric(S, l, delta)
+        assert abs(w @ S @ w + l @ w - delta) < 1e-9 * max(1, abs(delta))
+        ref = _slsqp_min(S, l, delta, rng)
+        assert w @ w <= ref * (1 + 1e-6) + 1e-12, (trial, w @ w, ref)
+
+
+def test_min_norm_on_quadric_degenerate():
+    """l orthogonal to the extreme eigenvector and delta beyond the finite limit."""
+    S = np.diag([2.0, 1.0, -1.0])
+    l = np.array([0.0, 1.0, 0.0])
+    w, info = steer.min_norm_on_quadric(S, l, 5.0)
+    assert info["case"] == "degenerate"
+    assert abs(w @ S @ w + l @ w - 5.0) < 1e-12
+    rng = np.random.default_rng(0)
+    assert w @ w <= _slsqp_min(S, l, 5.0, rng) * (1 + 1e-6)
+    # no linear term at all: the answer is along the extreme eigenvector
+    w, info = steer.min_norm_on_quadric(S, np.zeros(3), 5.0)
+    assert np.allclose(np.abs(w), [np.sqrt(2.5), 0, 0])
+    w, info = steer.min_norm_on_quadric(S, np.zeros(3), -3.0)
+    assert np.allclose(np.abs(w), [0, 0, np.sqrt(3.0)])
+    # a definite form cannot reach the other sign
+    assert steer.min_norm_on_quadric(np.eye(2), np.zeros(2), -1.0)[0] is None
+
+
+def test_joint_steering_exact_and_no_worse():
+    """R1: joint steering meets the field (direct Biot-Savart), the end states,
+    and never costs more than the two-stage solve; it solves the review's crash case."""
+    br, info = steer.connect_joint(np.linspace(0.2, 0.6, 8), [0, 0], [0, 0], [0.1, 0, 0.1])
+    assert info["ok"] and np.linalg.norm(_bs(br) - [0.1, 0, 0.1]) < 1e-6
+    rng = np.random.default_rng(5)
+    for trial in range(20):
+        kn = np.linspace(0.3, 0.3 + rng.uniform(0.2, 0.6), 8)
+        if trial % 2:
+            kn = kn[::-1].copy()
+        P0, dP0 = rng.normal(size=2) * 0.3, rng.normal(size=2)
+        field = rng.normal(size=3) * 0.2
+        fixed = trial % 4 < 2
+        P1, dP1 = (rng.normal(size=2) * 0.3, rng.normal(size=2)) if fixed else (None, None)
+        bj, ij = steer.connect_joint(kn, P0, dP0, field, P1=P1, dP1=dP1)
+        bs, is_ = steer.connect(kn, P0, dP0, field, P1=P1, dP1=dP1)
+        assert ij["ok"]
+        assert np.allclose(bj.P[0], P0) and np.allclose(bj.dP[0], dP0)
+        if fixed:
+            assert np.allclose(bj.P[-1], P1) and np.allclose(bj.dP[-1], dP1)
+        if is_["ok"]:
+            assert ij["cost"] <= is_["cost"][-1] * (1 + 1e-9)
+        if trial < 6:
+            assert np.linalg.norm(_bs(bj) - field) < 1e-5 * max(1, np.abs(bj.P).max() ** 2)

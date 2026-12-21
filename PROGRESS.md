@@ -1286,7 +1286,7 @@ The review was written against commit `4b5668c`. Its claims are treated as conje
 | Milestone | Topic | Status |
 | --- | --- | --- |
 | R0 | Reproduce the review | done (crash reproduced and fixed; sequential column confirmed exactly, also under certified checks) |
-| R1 | Joint steering | not started |
+| R1 | Joint steering | done (review's figures reproduced exactly under certified checks: fixed end 34.0% against 18.7% at 0.02; still 1.7% at 0.20) |
 | R2 | What limits fixed-end steering | not started |
 | R3 | Joint steering in the planner; checkpoint | not started |
 | R4 | The lead inside the plan | not started |
@@ -1314,3 +1314,37 @@ These are the review's figures and Q1's own committed figures; there is no diffe
 **A correction to Q1 (proven).** Q1 reported "alternating x6" as a variant and found it no better. It could not be: after the p solve, the current q already satisfies the axial condition that the next q solve adds, and it was the minimiser without that condition, so it is still the minimiser with it. Alternating q and p solves after the first two is a no-op; the committed Q1 rows for the alternating variants equal the two-stage rows to all digits. The two-stage solution is a fixed point of alternation but not a joint minimiser, which is what the review's proposal targets.
 
 **Not verified.** The review's statement that the tests pass on GitHub Actions (the `gh` tool is not logged in here); locally 58 pass.
+
+## R1 Joint steering — done
+
+Code: `src/coilflat/steer.py` (`min_norm_on_quadric`, `_reduce`, `connect_joint`), tests in `tests/test_steer.py` (3 new, 61 pass), `experiments/r1_joint.py`, results `experiments/results/r1_joint.json`, figure `experiments/figures/joint_steering.png`.
+
+**The reduced problem (proven).** Let H be the smoothness matrix, C_q Q = d_q the linear conditions on q (start state, optional end state, b_y = -K c.Q) and C_p Pv = d_p those on p (start, optional end, b_x = K c.Pv). Write Q = Q0 + U a, Pv = P0 + V b with Q0, P0 the minimum-H solutions and U, V bases of the null spaces with U^T H U = I, V^T H V = I. Because the start value and slope are fixed, H is positive definite on both null spaces, and Q0 is H-orthogonal to U, so the cost is Q0^T H Q0 + P0^T H P0 + |a|^2 + |b|^2. The axial condition b_z = K Q^T A Pv becomes, with w = (a, b),
+
+w^T S w + l.w = delta, S = (1/2) [[0, M], [M^T, 0]], M = U^T A V, l = (U^T A P0, V^T A^T Q0), delta = b_z / K - Q0^T A P0.
+
+- **Existence.** The eigenvalues of S are plus and minus half the singular values of M, and zeros. So S is indefinite whenever M is not zero, and the quadric then contains points for every delta: a solution always exists. If M = 0 the condition is linear and solvable unless l = 0 too.
+- **Stationary points.** They are w(mu) = (mu/2)(I - mu S)^-1 l with phi(mu) = delta, where in the eigenbasis of S (eigenvalues s_i, g = E^T l) phi(mu) = sum g_i^2 (mu/2)(1 - mu s_i/2) / (1 - mu s_i)^2. Cleared of denominators this is a polynomial of degree at most 2k+1 in mu, k the number of distinct non-zero eigenvalues, so there are at most 2k+1 stationary points in the regular case.
+- **The global minimiser.** phi'(mu) = sum g_i^2 / (2 (1 - mu s_i)^3), which is positive on the interval between 1/s_min and 1/s_max, where I - mu S is positive definite. So phi is strictly increasing there, from minus to plus infinity when l has a component on both extreme eigenvectors, and the root in that interval is unique. A stationary point with I - mu S positive semidefinite is the global minimiser (the Lagrangian is then convex and agrees with |w|^2 on the constraint).
+- **Degenerate case.** If l has no component on the extreme eigenvectors of one sign, phi has a finite limit at that end. For delta beyond it, mu sits at the end and the remainder is made up along an extreme eigenvector, t = plus or minus sqrt(remainder / s_ext): two minimisers of equal cost (more if the eigenvalue is repeated).
+
+**Implementation.** One symmetric eigendecomposition of size dim(a) + dim(b) (22 for a fixed end on eight knots) and a bracketed root search (Brent) on phi. Checked numerically: on 25 random quadrics of dimension 2 to 8 no start of SLSQP (30 each) finds a smaller norm; the degenerate case and the empty case are tested on constructed examples. On the benchmark all 3000 joint solves were the regular case.
+
+**The crash case.** `connect_joint` on the review's case returns an exact wire (residual 8e-17, Biot-Savart checked): q is no longer committed to zero. Confirms the review.
+
+**Benchmark (checked numerically; 300 pieces, eight knots, certified checks, which agree with sampled checks on all 6000 connections).**
+
+| End | Solver | 0 | 0.02 | 0.05 | 0.10 | 0.20 | ms |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| fixed | two-stage | 99.7 | 18.7 | 9.0 | 5.0 | 1.3 | 0.83 |
+| fixed | joint | 100.0 | 34.0 | 16.0 | 6.3 | 1.7 | 1.18 |
+| free | two-stage | 98.3 | 92.7 | 86.3 | 79.0 | 69.0 | 0.83 |
+| free | joint | 100.0 | 95.3 | 89.0 | 82.7 | 75.3 | 1.18 |
+
+Median peak curvature, fixed end: two-stage 30.1, 80.8, 215.8, 635.2; joint 15.5, 28.4, 37.4, 79.0 (limit 10). These are the review's figures to every printed digit, so its prototype and this implementation agree; time here is 1.18 ms against its 1.00 ms. Worst field residual 3e-14; direct Biot-Savart on 400 joint connections agrees to 5e-13.
+
+- The joint cost is never above the two-stage cost (as it must be). Median ratio, fixed end: 0.39, 0.43, 0.58, 0.77 by offset; free end: 0.99 to 0.88.
+- Fixed end, connections within limits for one solver only (two-stage only, joint only): 0.02: (3, 49); 0.05: (0, 21); 0.10: (2, 6); 0.20: (1, 2). The joint solve almost contains the two-stage one.
+- New here: with the far end free the joint solve is also better, by 3 to 6 points, and it fixes the 5 failures at zero offset.
+
+**Verdict on the review's claim.** Confirmed as stated, including its caveat: the joint solve halves the failure at small field changes and cuts peak curvature by 2 to 8 times, but fixed-end steering still fails on 66% of connections at a change of 0.02 and on 98% at 0.20, and the median peak curvature stays above the limit at every non-zero offset. Whether what remains is the smoothness measure or infeasible problems is R2.

@@ -288,6 +288,17 @@ def steer_results():
     return dict(n=d["n_truth"], offsets=d["offsets"], summary=d["summary"], examples=d["examples"][:24])
 
 
+def joint_results():
+    """R1 (and R2 when present): fixed-end steering, sequential against joint."""
+    d = load("r1_joint.json")
+    if not d:
+        return None
+    names = {"sequential": "Two-stage solve (Phase 4)", "joint": "Joint solve (one quadratic equation)"}
+    rows = [dict(name=names.get(r["method"], r["method"]), fixed_end=r["fixed_end"], ok=r["ok"], kmax=r["kmax"], ms=r["ms"]) for r in d["certified"]]
+    return dict(n=d["n"], offsets=d["offsets"], rows=rows, review=d["review"], cost_ratio=d["cost_ratio"], only=d["only"],
+                worst_biot_savart=d["worst_biot_savart"], examples=d["examples"][:12])
+
+
 def length_fair():
     """Q3: both methods shortened by the same procedure."""
     d = load("q3_length.json")
@@ -539,6 +550,7 @@ def gather():
         closed_search=closed_search(),
         length=length_results(),
         steer=steer_results(),
+        joint=joint_results(),
         length_fair=length_fair(),
         certify=certify_results(),
         clutter=clutter_results(),
@@ -1099,6 +1111,46 @@ def figures(d=None):
         fig.tight_layout()
         fig.savefig(os.path.join(FIG, "closed_coil.png"))
         plt.close(fig)
+    # 18. joint steering
+    JT = d.get("joint")
+    if JT:
+        fig, axs = plt.subplots(1, 3, figsize=(12.5, 3.8))
+        cols = {"Two-stage solve (Phase 4)": SERIES["seg"], "Joint solve (one quadratic equation)": SERIES["chain"]}
+        xs = range(len(JT["offsets"]))
+        for ax, fixed, title in ((axs[0], True, "End state fixed"), (axs[1], False, "End of the wire free")):
+            for r in JT["rows"]:
+                if r["fixed_end"] != fixed:
+                    continue
+                y = [100 * r["ok"][str(o)] for o in JT["offsets"]]
+                ax.plot(xs, y, color=cols.get(r["name"], INK), linewidth=2, marker="o", markersize=6, label=f"{r['name']}, {r['ms']:.1f} ms")
+            ax.set_xticks(list(xs))
+            ax.set_xticklabels([str(o) for o in JT["offsets"]])
+            ax.set_ylim(0, 105)
+            ax.set_title(title, fontsize=9, color=INK)
+            ax.set_xlabel("size of the change asked of the field")
+            ax.legend(frameon=False, fontsize=7, loc="upper right" if fixed else "lower left")
+        axs[0].set_ylabel("connections certified within the limits (%)")
+        for r in JT["rows"]:
+            if r["fixed_end"]:
+                axs[2].plot(xs, [r["kmax"][str(o)] for o in JT["offsets"]], color=cols.get(r["name"], INK), linewidth=2, marker="o", markersize=6, label=r["name"])
+        axs[2].axhline(10, color=INK, linewidth=0.8, linestyle="--")
+        axs[2].text(0.05, 10.8, "bend limit", fontsize=7, color=INK)
+        axs[2].set_yscale("log")
+        axs[2].set_xticks(list(xs))
+        axs[2].set_xticklabels([str(o) for o in JT["offsets"]])
+        axs[2].set_title("End state fixed: median peak curvature", fontsize=9, color=INK)
+        axs[2].set_xlabel("size of the change asked of the field")
+        axs[2].legend(frameon=False, fontsize=7, loc="upper left")
+        for ax in axs:
+            ax.grid(True, color=GRID, linewidth=0.6)
+            ax.set_axisbelow(True)
+            for s_ in ("top", "right"):
+                ax.spines[s_].set_visible(False)
+        fig.suptitle(f"Joint steering on {JT['n']} reference pieces, eight knots, certified checks", fontsize=9, color=INK)
+        fig.tight_layout()
+        fig.savefig(os.path.join(FIG, "joint_steering.png"))
+        plt.close(fig)
+
     print("wrote figures to", FIG, ":", sorted(os.listdir(FIG)))
 
 
