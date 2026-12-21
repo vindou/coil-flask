@@ -1042,8 +1042,8 @@ The review's claims are treated as conjectures until reproduced here.
 | Milestone | Topic | Status |
 | --- | --- | --- |
 | Q0 | The axial identity | done (proven; exact form agrees to 7e-15) |
-| Q1 | Linear steering | next |
-| Q2 | Steering in the planner; checkpoint | todo |
+| Q1 | Linear steering | done (free end: as reliable as shooting, 6 times faster; fixed end: unusable) |
+| Q2 | Steering in the planner; checkpoint | next |
 | Q3 | A length-optimised gradient baseline | todo |
 | Q4 | Certified geometry and a valid lead | todo |
 | Q5 | Clutter | todo |
@@ -1066,6 +1066,33 @@ Code: `src/coilflat/axial.py` (`axial_matrix`, `axial_exact`, `axial_gradient`);
 
 **For Q1 (proven).** With q fixed, b_x and b_z are linear functionals of p with interior weights 1 and -(q + 2 tau q'), plus end terms. They are independent unless q + 2 tau q' is constant, that is unless q = c0 + c1 tau^(-1/2). In particular q identically zero (or any constant q) leaves only end terms and one interior functional: a piece with constant q can set b_x through the interior of p but b_z only through the ends.
 
-## Q1 — next
+## Q1 Linear steering — done (usable with a free end; not with a fixed end state)
 
-Plan: the two-stage connection. Unknowns are knot values and slopes of q and p on a chosen set of knots between a start state and an end tau. Stage 1: q from b_y (linear) and its end conditions, minimum integral of q''^2. Stage 2: p from b_x and b_z (linear given q) and its end conditions, minimum integral of p''^2. The transverse closed form has end terms that depend on the end position, which is fixed once the end P is given; with a free end they are nonlinear and need a decision (fix the end P, or iterate). Measure rank, limit satisfaction, the effect of the choice of q and of alternating solves, and time against `chain.shoot`.
+Code: `src/coilflat/steer.py` (`connect`, `smooth_matrix`, `transverse_row`, `solve_constrained`); `experiments/q1_steer.py`; tests `tests/test_steer.py` (5 new, 44 pass); results `experiments/results/q1_steer.json`; figure `experiments/figures/steering.png`; new table in the artifact.
+
+**The primitive.** Unknowns: knot values and slopes of q and p on knots between the start tau and a chosen end tau. b_x = K c.Pv, b_y = -K c.Q, b_z = K Q^T A Pv, where c is the row for "integral minus end terms" of (3.7). The end terms are tau times the end value of P, so they are linear too, and a free end needs no iteration (this answers the worry in the Q0 plan). Stage 1 finds q from b_y and its end conditions; stage 2 finds p from b_x, b_z and its end conditions; each minimises the integral of the second derivative squared (optionally weighted by tau^4). Optional further rounds alternate q and p.
+
+**Proven.** The solve is exact whenever the conditions are independent. The alternating rounds keep all three components exact and cannot raise the smoothness measure (each is a minimisation over one block with the other fixed and the constraint kept).
+
+**Failed on the way.** The first solver put the conditions and the quadratic into one KKT system and solved it by least squares. Residuals up to 0.2 appeared: the quadratic's entries are many orders larger than the conditions' and the least-squares cutoff discarded the conditions. Replaced by a null-space method (particular solution plus minimisation on the null space of the conditions); residuals are now at most 4e-14.
+
+**Characterisation (checked numerically).** 300 random "truth" pieces (2 to 4 constant-P'' edges from the loop junction after 0 to 2 lead-in edges, within the growth limits; half run backwards so tau decreases). Each gives a start state, a tau span and a field it is known to produce (median size 0.51). The connection is asked for that field plus an offset in a random direction, with the end free or fixed to the truth piece's end state. "Within limits" means distance in [0.5, 8] and curvature at most 10 at 200 samples per knot interval. Fields checked by Biot-Savart at two resolutions on the first 40 pieces: at most 3e-14 off (2e-13 for the extent scan).
+
+| Offset asked of the field | 0 | 0.02 | 0.05 | 0.1 | 0.2 | Time |
+| --- | --- | --- | --- | --- | --- | --- |
+| Free end, two solves, 8 knots | 98% | 93% | 86% | 79% | 69% | 0.8 ms |
+| Free end, best of 7 extents in tau | 100% | 97% | 92% | 85% | 75% | 13 ms |
+| Free end, shooting on the truth piece's controls (`chain.shoot`) | 100% | 93% | 87% | 72% | 61% | 4.5 ms |
+| Fixed end state, two solves, 8 knots | 100% | 19% | 9% | 5% | 1% | 0.8 ms |
+
+- Free end: as reliable as shooting for small changes and more reliable for large ones, at a sixth of the time; where both succeed the wire lengths agree (median ratio 0.995). Scanning the end tau, a free choice, adds 6 to 8 points. Over all 1500 free-end problems the scan succeeds on 117 where shooting fails, and shooting on 10 where the scan fails.
+- Fixed end state: unusable beyond a negligible change of field. All failures are the bend limit (median curvature 169). With both end states fixed over a given span, the field can only be changed through the interior, and that takes large excursions. This agrees with Phase 1 (16 to 47% for a prescribed transverse field on a short connection) and is worse because all three components are prescribed.
+- What decides success with a free end: the span and the size of the change relative to the piece's own field. Success is 48% when the tau ratio across the piece is below 1.5, 88% for 1.5 to 2.2, 98% above. It is 97 to 99% for changes below 15% of the piece's field and 34% above 40%. Failures are bends (median curvature 40).
+- Rank: the conditions on p were never exactly dependent on random problems (smallest singular-value ratio 0.012 with a free end). Near-dependence predicts failure: 6% success when the ratio is below 0.05 against 83% above. The dependent case is the one proven in Q0: for constant q, b_z = -q b_x and p has no independent control of the axial field (tested).
+- Knots and variants: 4 or 8 knots give the same rates. The tau^4 weight is slightly worse (65% against 69% at the largest offset). Alternating rounds change nothing: the same success in every one of 3000 cases, curvature changed by 1e-12 in the median. The two-stage answer is already at the alternating fixed point to that accuracy.
+
+**Verdict on the review's proposal.** Correct and useful as far as it claims: steering to an exact field is two linear solves and needs no iteration. Its fourth step (end position and tangent as further linear conditions) is true as algebra and useless in practice: the result almost never meets the bend limit. The limits remain the binding constraint, as the review itself warned.
+
+## Q2 — next
+
+Plan: use free-end steering where the planner iterates. (1) Finaliser: replace `chain.shoot` on a finished candidate by re-steering its last piece (start state kept, extent scanned) so the total field is exact. (2) Goal edge: from any tree node, try a steering edge whose field is the remaining field; accept if within limits. (3) The lead: among the extents scanned, prefer an end from which the radial lead clears. (4) Closing a coil needs a fixed end state, which Q1 shows steering cannot provide; record that and keep multiple shooting for closure, with steering supplying the starting chain's last piece. Then the 120 targets under the common requirements and the 40 closed-coil tasks.

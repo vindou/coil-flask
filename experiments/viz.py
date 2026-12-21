@@ -258,6 +258,14 @@ def length_results():
     return out
 
 
+def steer_results():
+    """Q1: linear steering characterisation."""
+    d = load("q1_steer.json")
+    if not d:
+        return None
+    return dict(n=d["n_truth"], offsets=d["offsets"], summary=d["summary"], examples=d["examples"][:24])
+
+
 def fair_rows():
     """P3: each method without and with the common requirements."""
     rows = []
@@ -368,6 +376,7 @@ def gather():
         chain=chain_designs(),
         closed_search=closed_search(),
         length=length_results(),
+        steer=steer_results(),
         fair=fair_rows(),
         robustness=dict(validity=(load("n7_robustness_1.json") or {}).get("validity"),
                         sampling=(load("n7_robustness_2.json") or {}).get("sampling_gap")),
@@ -693,6 +702,36 @@ def figures(d=None):
                 ax.spines[s_].set_visible(False)
         fig.tight_layout()
         fig.savefig(os.path.join(FIG, "length.png"))
+        plt.close(fig)
+
+    # 13. linear steering
+    ST = d.get("steer")
+    if ST:
+        fig, axs = plt.subplots(1, 2, figsize=(10.5, 3.8), sharey=True)
+        show = [("two-stage, 8 knots", SERIES["chain"], "linear steering (two solves)"),
+                ("two-stage, 8 knots, tau^4 weight, best of 7 spans", SERIES["grad"], "linear steering, best of 7 extents"),
+                ("shooting on the truth piece's controls", SERIES["seg"], "shooting (iterative)")]
+        for ax, fixed, title in ((axs[0], False, "End of the wire free"), (axs[1], True, "End state fixed as well")):
+            for name, col, lab in show:
+                s = next((x for x in ST["summary"] if x["method"] == name and x["fixed_end"] == fixed), None)
+                if s is None:
+                    continue
+                y = [100 * s["ok"][str(o)] for o in ST["offsets"]]
+                ax.plot(range(len(y)), y, color=col, linewidth=2, marker="o", markersize=6, label=f"{lab}, {s['ms']:.1f} ms")
+            ax.set_xticks(range(len(ST["offsets"])))
+            ax.set_xticklabels([str(o) for o in ST["offsets"]])
+            ax.set_xlabel("size of the change asked of the field (typical field of a piece: 0.5)")
+            ax.set_title(title, fontsize=9, color=INK)
+            ax.set_ylim(0, 105)
+            ax.grid(True, color=GRID, linewidth=0.6)
+            ax.set_axisbelow(True)
+            for s_ in ("top", "right"):
+                ax.spines[s_].set_visible(False)
+            ax.legend(frameon=False, fontsize=7, loc="lower left" if not fixed else "upper right")
+        axs[0].set_ylabel("connections within the limits (%)")
+        fig.suptitle(f"Linear steering on {ST['n']} random pieces: exact field every time; the limits decide", fontsize=9, color=INK)
+        fig.tight_layout()
+        fig.savefig(os.path.join(FIG, "steering.png"))
         plt.close(fig)
 
     # 10. fair comparison
