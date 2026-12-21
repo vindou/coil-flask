@@ -211,6 +211,12 @@ details summary { cursor: pointer; font-weight: 500; }
     <div class="scroll"><table id="hybridTable"></table></div>
   </section>
 
+  <section class="card" id="leadCard">
+    <h2>The lead inside the plan</h2>
+    <p class="sub" id="leadNote"></p>
+    <div class="scroll"><table id="leadTable"></table></div>
+  </section>
+
   <section class="card" id="psCard">
     <h2>Steering inside the planner, and a coil closed by steering</h2>
     <p class="sub" id="psNote"></p>
@@ -620,6 +626,14 @@ function drawHybrid() {
   $("hybridTable").innerHTML = "<tr><th>Stage</th><th class='num'>Targets remaining</th></tr>" + H.stages.map(s => `<tr><td>${s.name}</td><td class="num">${s.count}</td></tr>`).join("");
 }
 
+function drawLead() {
+  const T = D.lead; if (!T) { $("leadCard").style.display = "none"; return; }
+  $("leadNote").textContent = "A wire whose last tangent points radially outward runs straight into the radial lead: no bend, and the lead adds no field. Both methods are made to end that way while they plan (20 s per target), and wire and lead are then certified together. \"Prescribed terminal\" also fixes the point the wire must leave through, at distance 2.6 in a direction drawn per target." + (T.phase4 ? ` For comparison, Phase 4 corrected finished designs for a real bend afterwards and certified ${T.phase4.chained} (planner) and ${T.phase4.gradient} (gradient) of 120.` : "");
+  let s = "<tr><th>Task</th><th>Method</th><th class='num'>Found</th><th class='num'>Certified</th><th class='num'>Median time (s)</th><th class='num'>Median length</th></tr>";
+  for (const r of T.rows) s += `<tr><td>${r.kind}</td><td>${r.method}</td><td class="num">${r.solved} of ${r.total}</td><td class="num">${r.certified}</td><td class="num">${r.seconds == null ? "" : fmt(r.seconds, 2)}</td><td class="num">${r.length == null ? "" : fmt(r.length, 2)}</td></tr>`;
+  $("leadTable").innerHTML = s;
+}
+
 function drawPS() {
   const T = D.planner_steering; if (!T) { $("psCard").style.display = "none"; return; }
   $("psNote").textContent = "The 120 targets under the common requirements, 20 s each. Only the solver of the steering edge changes between rows. \"From the root\" counts targets solved by one steering connection straight from the supply loop, with no search.";
@@ -681,7 +695,7 @@ function drawTables() {
       D.methods.map(m => { const q = t.res[m.key]; return `<td>${q ? (q.solved ? "solved, " + fmt(q.seconds, 1) + " s, length " + fmt(q.length) : "not solved") : "–"}</td>`; }).join("") + "</tr>").join("");
 }
 
-function redraw() { drawTiles(); drawMethodButtons(); drawReach(); drawBars(); drawGeoButtons(); drawMetrics(); drawView(); drawClosed(); drawClosedInfo(); drawCopper(); drawRob(); drawFair(); drawChain(); drawSearch(); drawLength(); drawLF(); drawCert(); drawClutter(); drawHybrid(); drawPS(); drawJoint(); drawSteer(); drawJunction(); drawFlat(); drawTables(); }
+function redraw() { drawTiles(); drawMethodButtons(); drawReach(); drawBars(); drawGeoButtons(); drawMetrics(); drawView(); drawClosed(); drawClosedInfo(); drawCopper(); drawRob(); drawFair(); drawChain(); drawSearch(); drawLength(); drawLF(); drawCert(); drawClutter(); drawHybrid(); drawLead(); drawPS(); drawJoint(); drawSteer(); drawJunction(); drawFlat(); drawTables(); }
 function attachDrag(cv, st, draw) {
   let drag = null;
   cv.addEventListener("pointerdown", e => { drag = [e.clientX, e.clientY, st.yaw, st.pitch]; cv.setPointerCapture(e.pointerId); });

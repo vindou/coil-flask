@@ -308,7 +308,8 @@ def shoot_multi(spec, accs0, task, iters=300, tol=1e-9, time_limit=20.0, weight=
     def conditions(Vs, Es):
         r = [task["target"] - sum(e[3] for e in Es)]
         for i in range(n):
-            nx, nt = (task["x0"], task["t0"]) if i == n - 1 else (Vs[i + 1][:3], Es[i + 1][4])
+            # the last piece ends at the task's start (a closed coil) or, when given, at a separate end state (R4)
+            nx, nt = (task.get("x_end", task["x0"]), task.get("t_end", task["t0"])) if i == n - 1 else (Vs[i + 1][:3], Es[i + 1][4])
             r += [nx - Es[i][1], nt - Es[i][2]]
         return np.concatenate(r)
 

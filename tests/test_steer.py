@@ -216,3 +216,30 @@ def test_planner_with_reweighted_steering():
     assert pieces is not None
     v = p1.verify(pieces, target)
     assert v["error_extrap"] < 1e-7 and v["max_curvature"] <= 10.0
+
+
+def test_radial_end_is_a_linear_condition():
+    """R4: end slope P' = 0 with tau falling gives a wire whose last tangent is radial and
+    outward, so the radial lead continues it without a bend; the field stays exact."""
+    kn = np.linspace(0.5, 0.3, 8)
+    P0, dP0 = np.array([0.2, -0.1]), np.array([0.8, 0.5])
+    field = np.array([0.1, -0.05, 0.08])
+    br, info = steer.connect_joint(kn, P0, dP0, field, dP1=np.zeros(2))
+    assert info["ok"] and np.allclose(br.dP[-1], 0.0) and np.allclose(br.P[0], P0)
+    rd = br.wire(br.taus[-1:], order=1)
+    x, t = rd[0, :, 0], -rd[0, :, 1]                       # tau falls along the wire
+    assert np.linalg.norm(np.cross(t / np.linalg.norm(t), x / np.linalg.norm(x))) < 1e-9 and t @ x > 0
+    assert np.linalg.norm(_bs(br) - field) < 1e-6
+
+
+def test_planner_radial_finish():
+    from coilflat import chain as cn
+    import p1_chain as p1
+    target = np.array([0.25, -0.1, 0.2])
+    pieces, st = p1.solve(target, seed=1, total_time=10.0, par=cn.ChainParams(steer=True, steer_mode="reweighted", finish="radial",
+                                                                             shoot_fallback=False))
+    assert pieces is not None
+    c, b = pieces[-1]
+    x, t = cn.world_state(c, b.taus[-1], b.P[-1], b.dP[-1], np.sign(b.taus[-1] - b.taus[0]))
+    assert t @ x / np.linalg.norm(x) > 1 - 1e-9
+    assert p1.verify(pieces, target)["error_extrap"] < 1e-7

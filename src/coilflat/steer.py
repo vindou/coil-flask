@@ -99,6 +99,8 @@ def _end_rows(n, start, end):
         rows.append(e); vals.append(v)
     if end is not None:
         for idx, v in ((n - 1, end[0]), (2 * n - 1, end[1])):
+            if v is None:                     # R4: an end condition on the slope alone (or the value alone)
+                continue
             e = np.zeros(2 * n); e[idx] = 1.0
             rows.append(e); vals.append(v)
     return rows, vals
@@ -250,8 +252,11 @@ def connect_joint(taus, P0, dP0, field, P1=None, dP1=None, K=1.0, power=0.0, H=N
         Hq = Hp = H
     c = transverse_row(taus)
     A = axial_matrix(taus)
-    end_q = None if P1 is None else (P1[0], dP1[0])
-    end_p = None if P1 is None else (P1[1], dP1[1])
+    if P1 is None and dP1 is None:
+        end_q = end_p = None
+    else:                                     # either part of the end state may be left free (R4: slope alone)
+        end_q = (None if P1 is None else P1[0], None if dP1 is None else dP1[0])
+        end_p = (None if P1 is None else P1[1], None if dP1 is None else dP1[1])
     rq, vq = _end_rows(n, (P0[0], dP0[0]), end_q)
     rp, vp = _end_rows(n, (P0[1], dP0[1]), end_p)
     Q0, U, sq, dq = _reduce(Hq, np.array(rq + [-K * c]), np.array(vq + [field[1]]))

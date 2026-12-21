@@ -53,6 +53,15 @@ class ChainParams:
     steer_knots: int = 6
     max_steers: int = 4000          # connections solved per tree
     shoot_fallback: bool = True     # keep the shooting attempt as well
+    finish: str = "free"            # R4: how a steering finish ends the wire: "free" (any end state, Phase 4),
+                                    # "radial" (end tangent radial and outward: the lead needs no bend), or
+                                    # "terminal" (end at the world state par.terminal = (point, unit tangent))
+    terminal: object = None
+    terminal_shoot: object = None   # optional (spec, accs) -> pieces or None: closes a branch onto the terminal by multiple shooting
+    terminal_reach: float = 0.9     # finishing onto the terminal is tried from nodes this close to it ...
+    terminal_field: float = 0.6     # ... whose field is within this of the target
+    terminal_bias: float = 0.5      # share of position-aimed expansions aimed at the terminal
+    finish_charts: int = 10         # charts tried per finishing attempt in "radial" and "terminal" modes
     steer_mode: str = "two-stage"   # R3: "two-stage" (Phase 4), "joint", or "reweighted" (joint, then curvature-weighted rounds)
     steer_rounds: int = 4           # reweighted rounds per connection in "reweighted" mode
     p_steer_edge: float = 0.0       # R3: chance that a field-aimed expansion is re-solved by steering onto the sampled state
@@ -436,12 +445,76 @@ def plan_chain(root_chart, root, target, lim=None, rng=None, par=None, K=1.0):
         fdist.append(fdist[a])
         return j, matched
 
+    def steer_finish_world(i):
+        """R4 finishes.  "radial": a last piece, in a chart where tau falls from node i,
+        whose end slope P' is zero, i.e. whose end tangent is radial and outward, so the
+        radial lead continues it with no bend and no field.  "terminal": a last piece
+        that ends at the prescribed world state.  Both supply exactly the field still missing."""
+        from .charts import Chart
+        chn = charts[N["chart"][i]]
+        x, t = world_state(chn, N["tau"][i], N["P"][i], N["dP"][i], N["dirn"][i])
+        need = target - N["F"][i]
+        base = pieces_to(i)
+
+        def finish(c, br):
+            out = base + [(c, br)]
+            if par.accept is not None and not par.accept(out):
+                stats["steer_rejected_by_accept"] = stats.get("steer_rejected_by_accept", 0) + 1
+                return None
+            return out
+
+        if par.finish == "terminal":
+            xT, tT = par.terminal
+            stats["steer_tried"] = stats.get("steer_tried", 0) + 1
+            res = {}
+
+            def acc(c, br):
+                res["out"] = finish(c, br)
+                return res["out"] is not None
+
+            c, br, info = steer_mod.connect_world(x, t, xT, tT, need, lim, rng, K=K, n_charts=par.finish_charts, first=chn,
+                                                  rounds=par.steer_rounds, per_interval=FINAL_SAMPLES, accept=acc)
+            if br is not None:
+                stats["steer_valid"] = stats.get("steer_valid", 0) + 1
+                return res["out"]
+            return None
+        # radial: charts in which tau falls at the node
+        e = x / np.linalg.norm(x)
+        cands = [chn] + [Chart(e + 0.9 * rng.normal(size=3)) for _ in range(3 * par.finish_charts)]
+        used = 0
+        for c in cands:
+            if used >= par.finish_charts or stats.get("steer_tried", 0) >= par.max_steers:
+                break
+            try:
+                r = c.root(x, t)
+            except ValueError:
+                continue
+            if r[3] > 0 or r[4] < 0.05 or np.linalg.norm(r[1]) > par.rho_max:
+                continue
+            used += 1
+            found = []
+            for s in par.steer_extents:
+                stats["steer_tried"] = stats.get("steer_tried", 0) + 1
+                kn = np.linspace(r[0], r[0] / (1.0 + s), par.steer_knots)
+                br, _ = steer_mod.connect_best(kn, np.asarray(r[1]), np.asarray(r[2]), c.field_to_chart(need), lim, dP1=np.zeros(2), K=K,
+                                               rounds=par.steer_rounds, per_interval=FINAL_SAMPLES, rho_max=2.5)
+                if br is not None:
+                    found.append((br.axial_and_length(K)[1], br))
+            stats["steer_valid"] = stats.get("steer_valid", 0) + len(found)
+            for _, br in sorted(found, key=lambda v: v[0]):
+                out = finish(c, br)
+                if out is not None:
+                    return out
+        return None
+
     def steer_finish(i):
         """Linear steering from node i: a last stretch of wire in i's chart whose
         field is exactly what is still missing.  Scans several extents in tau,
         keeps those within the final limits, and returns the shortest design
         that passes par.accept (which is where the lead is checked)."""
         ch = charts[N["chart"][i]]
+        if par.finish != "free":
+            return steer_finish_world(i)
         fc = ch.field_to_chart(target - N["F"][i])
         cands = []
         for s in par.steer_extents:
@@ -502,6 +575,8 @@ def plan_chain(root_chart, root, target, lim=None, rng=None, par=None, K=1.0):
         else:
             xs = rng.normal(size=3)
             xs *= rng.uniform(lim.R_min * par.margin_R, 2.5) / np.linalg.norm(xs)
+            if par.finish == "terminal" and rng.random() < par.terminal_bias:
+                xs = np.asarray(par.terminal[0]) + 0.3 * rng.normal(size=3)
             a = int(open_idx[np.argmin(np.linalg.norm(np.array(N["x"])[open_idx] - xs, axis=1))])
             key = lambda c: np.linalg.norm(c["x"] - xs)  # noqa: E731
 
@@ -537,6 +612,23 @@ def plan_chain(root_chart, root, target, lim=None, rng=None, par=None, K=1.0):
         fdist.append(float(np.linalg.norm(best["F"] - target)))
         stats["nodes"] = i + 1
         stats["best_field_distance"] = min(stats["best_field_distance"], fdist[-1])
+        if par.finish == "terminal":
+            # near the terminal in space and in field: try to end there, by steering and then by multiple shooting
+            if np.linalg.norm(best["x"] - par.terminal[0]) < par.terminal_reach and fdist[-1] < par.terminal_field:
+                out = steer_finish(i) if par.steer else None
+                how = "steer"
+                if out is None and par.terminal_shoot is not None and not steered[i] and stats["attempts"] < par.max_attempts:
+                    stats["attempts"] += 1
+                    spec, accs = spec_to(i)
+                    out = par.terminal_shoot(spec, accs)
+                    how = "shoot"
+                    if out is not None and par.accept is not None and not par.accept(out):
+                        stats["rejected_by_accept"] = stats.get("rejected_by_accept", 0) + 1
+                        out = None
+                if out is not None:
+                    stats.update(seconds=time.perf_counter() - t_start, pieces=len(out), finished_by=how)
+                    return out, stats
+            continue
         if par.steer and fdist[-1] < par.steer_radius:
             out = steer_finish(i)
             if out is not None:

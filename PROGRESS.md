@@ -1289,7 +1289,7 @@ The review was written against commit `4b5668c`. Its claims are treated as conje
 | R1 | Joint steering | done (review's figures reproduced exactly under certified checks: fixed end 34.0% against 18.7% at 0.02; still 1.7% at 0.20) |
 | R2 | What limits fixed-end steering | done (mostly the smoothness measure and the chart; with both changed, fixed-end steering certifies 93, 89, 79, 66% against 34, 16, 6, 2%) |
 | R3 | Joint steering in the planner; checkpoint | done (reach 113 to 116 of 120 against 96, certified 108 to 111 against 90; 103 from the root with no search; coils closed by steering alone on 25 of 40; tree steering edges do not pay) |
-| R4 | The lead inside the plan | not started |
+| R4 | The lead inside the plan | done (radial end: certified 103 planner, 116 gradient, against 73 and 85; prescribed terminal: 12 against 107) |
 | R5 | Routing benchmarks | not started |
 | R6 | Steering as initialiser | not started |
 | R7 | Record | not started |
@@ -1434,3 +1434,36 @@ Code: `src/coilflat/steer.py` (`connect_best`, `candidate_charts`, `connect_worl
 - *What failed on the way.* With six segments (60 degrees each) nothing closed: charts centred between the two ends of an arc about A see tau rise and fall, and the usable side charts put one end at the chart's edge (tau ratio 40), where the solve returns curvature in the tens of thousands. `candidate_charts` now also proposes axes beyond either end, and the ring uses twelve segments. The 15 failures are mostly at the first segment, which starts from the tilted start tangent.
 
 **Checkpoint.** Joint steering changed reach: 96 to 113-116 solved and 90 to 108-111 certified of 120, with 103 solved by one connection and no search, and the mean time per target down from 5.7 s to about 1 s. It changed closing: from 0 to 25 of 40 by steering alone, though with long wires and fewer than multiple shooting's 34. Steering edges inside the tree did not help.
+
+## R4 The lead inside the plan — done
+
+Code: `src/coilflat/steer.py` (end conditions on the slope alone in `connect_joint`), `src/coilflat/chain.py` (`ChainParams.finish` = "radial" or "terminal", `steer_finish_world`, `terminal_shoot`), `experiments/q3_length.py` (`TERMINAL` hook), `experiments/p6_closed.py` (`shoot_multi` with a separate end state), `experiments/r4_lead.py`; tests in `tests/test_steer.py` (2 new, 66 pass); results `experiments/results/r4_lead.json`; figure `experiments/figures/lead_planned.png`.
+
+**The terminal set.**
+- (**Proven.**) Let the wire end at x with unit tangent t, and let a bend of radius rho (at least 1 / kappa_max) in the plane through A, x and t turn the tangent to the outward radial direction, followed by the straight radial lead. The straight lead gives no field at A. The bend lies in a plane through A, so its field is along that plane's normal and equals K times the integral of d(angle about A) / r along the arc. It vanishes exactly when the bend has zero angle, i.e. when t = x / |x|.
+- So the set of end states from which a valid lead follows is all (x, t) for which that arc exists and clears, with bend field F_bend(x, t); Q4 planned to arbitrary end states and solved F_bend in afterwards. Its zero-field subset is T0 = {t = x / |x|}: the wire ends pointing radially outward and the lead continues it with no bend. Curvature is bounded there (the lead is straight); only the curvature jumps, which the requirements allow.
+- (**Proven.**) In a chart, x = z (q, p, 1) with z = 1 / (tau (1 + |P|^2)^1.5), so P' = 0 gives dx/dtau = z' (q, p, 1): a radial tangent, outward when tau falls along the wire. Ending in T0 is therefore **two linear conditions** on the last piece (q' = 0 and p' = 0 at its end, in a chart where tau falls), with the end position free. They go into the joint solve like any other linear condition.
+- Choice made: plan into T0, not into the larger set. It removes the bend's field (median 1.34 times the target in Q4) from the problem and keeps the solve linear plus one quadratic. The cost is that the wire must turn outward itself.
+
+**Methods, equal conditions.** Both plan from scratch with the end condition inside the method, 20 s per target, the common requirements (`fair_check`, which includes the radial lead's clearance) on every candidate; then certified limits and clearance with the lead (`certify_design(..., lead="bend")`, the bend having zero angle) and direct Biot-Savart on loop + wire + lead at two resolutions.
+- *Chained planner*: the finishing piece is a steering solve with end slope zero, from the node's world state, in up to 10 charts in which tau falls there, seven extents each, joint with weighted rounds (`finish="radial"`). Shooting is off, since it cannot end in the set.
+- *Gradient method*: the last two control points of its spline are kept on one ray from A while L-BFGS runs (a projection inside its curve evaluation: an exact radial end tangent, not a penalty), and the final exact solve carries the end condition as equations beside the field. It gets up to 20 s more for that final solve; its median total is under 1.5 s.
+
+**Results (checked numerically, 120 targets).**
+
+| Task | Method | Found | Certified | Median time | Median length |
+| --- | --- | --- | --- | --- | --- |
+| radial end, anywhere | chained planner | 108 | 103 | 0.18 s | 3.68 |
+| radial end, anywhere | gradient | 120 | 116 | 0.84 s | 2.48 |
+| prescribed terminal | chained planner | 13 | 12 | 11.2 s | 14.7 |
+| prescribed terminal | gradient | 118 | 107 | 1.39 s | 8.08 |
+
+- Against Q4 (bend solved in afterwards): certified designs with a valid lead rise from 73 to 103 for the planner and from 85 to 116 for the gradient method. Planning the lead in, as the review asked, is worth about 30 targets to each method, and the reason is the same for both: with a radial end there is no bend field to fight.
+- Radial end: 92 of the planner's 108 are a single steering piece from the junction. Worst whole-wire field error 4e-12 (planner), 3e-8 (gradient); end tangent radial to 1e-6 degrees. Both certify 101 common targets; 2 only the planner, 15 only the gradient method; union 118. On the 101 common targets the planner's wires are longer: median 3.57 against 2.48. Phase 4's 10% length advantage does not carry over: a single piece that must turn radially outward with monotone tau takes a long way round. No shortening was run on either.
+- Found but not certified: planner 5 (three undecided on clearance; targets 26 and 98 a definite failure of the certified limits that the 200-per-interval sampled check passed), gradient 4 (clearance).
+- **Prescribed terminal (negative for the planner).** The wire must end at a point at distance 2.6 from A, in a direction drawn per target, leaving radially. The gradient method handles it by fixing its last control point: 107 certified. The planner certifies 12, in a median 11 s, with wires of median length 13.7 against 5.8 on the 11 common targets. Four designs were tried, the first three on 20 targets:
+  1. one `connect_world` from a tree node to the terminal: 1 of 20. One connection cannot span the distance, and nodes are only tried when their field is already close.
+  2. a route of `connect_world` segments through waypoints toward the terminal, field shared among them: 1 of 20.
+  3. the same along a smooth world-space guide (Hermite spans cut into segments of at most 26 degrees), with guides screened by how little their own field misses the target, then with a first free-end steering piece absorbing the difference: 0 of 20. Diagnosis: guide segments are asked for more field than their length gives (K L / R^2) unless the guide's own field is right, and even when it is, segments cut from a world-space curve are poor tau-gauge problems (few usable charts, small tau rates). This is Q6's conversion problem again.
+  4. tree growth aimed at the terminal, then steering or P6's multiple shooting onto the terminal state: 3 of 20, 13 of 120 in the full run (12 by shooting). This is the version reported.
+- So ending in a set (T0) suits the planner, because the set is linear in its coordinates; ending at a point does not, because a point far from the start needs several pieces and the planner has no good way to route them. This bears directly on R5, whose tasks have fixed terminals.

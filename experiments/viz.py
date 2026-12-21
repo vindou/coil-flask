@@ -340,6 +340,34 @@ def planner_steering():
     return out
 
 
+def lead_results():
+    """R4: the lead inside the plan (radial end; prescribed terminal)."""
+    d, q = load("r4_lead.json"), load("q4_certify.json")
+    if not d:
+        return None
+    names = {"chained": "Chained planner (steering finish)", "gradient": "Gradient spline optimisation"}
+    kinds = {"radial": "Radial end, anywhere", "terminal": "Prescribed terminal"}
+    rows, designs = [], []
+    for kind in kinds:
+        for m in names:
+            v = d.get(f"{m} {kind}")
+            if not v:
+                continue
+            s_ = [r for r in v if r["solved"]]
+            c_ = [r for r in s_ if r["certified"]]
+            rows.append(dict(kind=kinds[kind], method=names[m], total=len(v), solved=len(s_), certified=len(c_),
+                             seconds=float(np.median([r["seconds"] for r in s_])) if s_ else None,
+                             length=float(np.median([r["length"] for r in s_])) if s_ else None,
+                             worst_error=float(max(r["error_extrap"] for r in s_)) if s_ else None))
+            for r in c_[:3]:
+                pts = r.get("points") or [p for g in r["geometry"] for p in g["points"]]
+                designs.append(dict(kind=kinds[kind], method=names[m], idx=r["idx"], points=rnd(pts), end=r["end"], length=round(r["length"], 2)))
+    out = dict(rows=rows, designs=designs)
+    if q:
+        out["phase4"] = {k: sum(1 for r in q[k] if r.get("filleted", {}).get("certified")) for k in ("chained", "gradient") if k in q}
+    return out
+
+
 def length_fair():
     """Q3: both methods shortened by the same procedure."""
     d = load("q3_length.json")
@@ -593,6 +621,7 @@ def gather():
         steer=steer_results(),
         joint=joint_results(),
         planner_steering=planner_steering(),
+        lead=lead_results(),
         length_fair=length_fair(),
         certify=certify_results(),
         clutter=clutter_results(),
@@ -1231,6 +1260,48 @@ def figures(d=None):
             ax3.set_box_aspect((1, 1, 1))
         fig.tight_layout()
         fig.savefig(os.path.join(FIG, "planner_steering.png"))
+        plt.close(fig)
+
+    # 20. the lead inside the plan
+    LD = d.get("lead")
+    if LD:
+        fig = plt.figure(figsize=(12.5, 4.0))
+        ax = fig.add_subplot(1, 2, 1)
+        labels = [f"{r['kind']}\n{r['method'].split(' (')[0]}" for r in LD["rows"]]
+        y = np.arange(len(LD["rows"]))[::-1]
+        ax.barh(y, [r["certified"] for r in LD["rows"]], height=0.55,
+                color=[SERIES["chain"] if "Chained" in r["method"] else SERIES["grad"] for r in LD["rows"]])
+        for yy, r in zip(y, LD["rows"]):
+            ax.text(r["certified"] + 1, yy, f"{r['certified']} certified ({r['solved']} found)", va="center", fontsize=7, color=INK)
+        ax.set_yticks(y)
+        ax.set_yticklabels(labels, fontsize=7)
+        ax.set_xlim(0, 160)
+        ax.axvline(120, color=INK, linewidth=0.8, linestyle="--")
+        ax.set_xlabel("targets of 120, wire and lead certified together")
+        ax.set_title("Planned with the lead: the wire ends radially, so the lead needs no bend", fontsize=9, color=INK)
+        for s_ in ("top", "right"):
+            ax.spines[s_].set_visible(False)
+        ax3 = fig.add_subplot(1, 2, 2, projection="3d")
+        th = np.linspace(0, 2 * np.pi, 200)
+        ax3.plot(2 * np.sin(th), 0 * th, 2 * np.cos(th), color=INK2, linewidth=1)
+        shown = set()
+        for dsg in LD["designs"]:
+            key = (dsg["kind"], dsg["method"])
+            if key in shown or dsg["kind"] != "Radial end, anywhere":
+                continue
+            shown.add(key)
+            P_ = np.array(dsg["points"])
+            col = SERIES["chain"] if "Chained" in dsg["method"] else SERIES["grad"]
+            ax3.plot(P_[:, 0], P_[:, 1], P_[:, 2], color=col, linewidth=2, label=f"{dsg['method'].split(' (')[0]}, target {dsg['idx']}")
+            e = np.array(dsg["end"])
+            lead = np.outer(np.linspace(1, 1.5, 2), e)
+            ax3.plot(lead[:, 0], lead[:, 1], lead[:, 2], color=col, linewidth=1.2, linestyle="--")
+        ax3.scatter([0], [0], [0], color=INK, s=20)
+        ax3.legend(frameon=False, fontsize=7, loc="upper left")
+        ax3.set_title("Wires ending radially (dashed: start of the lead); grey: supply loop", fontsize=8, color=INK)
+        ax3.set_box_aspect((1, 1, 1))
+        fig.tight_layout()
+        fig.savefig(os.path.join(FIG, "lead_planned.png"))
         plt.close(fig)
 
     print("wrote figures to", FIG, ":", sorted(os.listdir(FIG)))

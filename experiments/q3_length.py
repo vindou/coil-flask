@@ -83,12 +83,17 @@ def fit_spline(points, n_ctrl):
     return sol
 
 
+TERMINAL = None      # optional: x -> residual vector of end conditions (set by experiments/r4_lead.py)
+
+
 def _residual(x, target, wL, weight=30.0, extra=None):
     pts = curve(x)
     L, kap, R = geometry(pts)
     c = target - field(x)
     if extra is not None:                     # field of whatever follows the wire (Q4: the lead's bend)
         c = c - extra(x)
+    if TERMINAL is not None:                  # R4: conditions on the wire's end, exact like the field
+        c = np.concatenate([c, TERMINAL(x)])
     pen = np.concatenate([np.maximum(0.0, kap - SOFT["kappa"]) / SOFT["kappa"], np.maximum(0.0, SOFT["R_min"] - R),
                           np.maximum(0.0, R - SOFT["R_max"])])
     parts = [weight * c, pen] + ([np.array([wL * L])] if wL > 0 else [])
